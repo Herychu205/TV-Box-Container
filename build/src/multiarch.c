@@ -604,6 +604,9 @@ static int normalize_image(const char *image, const char *target, const char *ba
 
     if (fmt_path(variant, vn, "%s/%s.tar", stage, target) < 0) { dl_free(&dl); return 1; }
     if (export_image_dir(vdir, image, variant, common, 0) != 0) { dl_free(&dl); return 1; }
+    /* vdir la rootfs staging da duoc dong vao <target>.tar; khong de no nam
+     * trong stage, neu khong pack_multi se tar ca rootfs nay lan nua. */
+    (void)rm_rf(vdir);
     printf("export: %s (%s) + delta -> %s (base %s)\n", image, sarch, target, base_ref);
     dl_free(&dl);
     return 0;

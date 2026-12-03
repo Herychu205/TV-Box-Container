@@ -194,10 +194,15 @@ Các ca đã thử:
 |---|---|
 | ML JSON (2 chiều) | PASS; box/laptop cùng accuracy/hash, `e_machine` 62↔183 |
 | `requests==2.32.3` trên `python:3.12-alpine` | Guard từ chối: wheel kéo theo `charset_normalizer/cd…so` ELF x86_64; đúng, không ship |
-| Pin `charset-normalizer==2.1.1` (wheel `py3-none-any`) | PASS: export aarch64 66.303.064 B sha `505a8dc1…1765d`; box import chọn aarch64, in `requests 2.32.3` / `example.com` |
+| Pin `charset-normalizer==2.1.1` (wheel `py3-none-any`) | PASS: export aarch64 **44.093.843 B** sha `26a7724b…21b9b`; box import chọn aarch64, in `requests 2.32.3` / `example.com` |
 | `numpy==2.2.0` | Guard từ chối `numpy.libs/libgfortran…so`; không tạo bundle |
 | `RUN rm /etc/alpine-release` (app delta) | PASS: biến thể aarch64 không còn file |
 | `/bin/sh -> /bin/busybox` tuyệt đối, rootfs khác arch | **Bug đã sửa**: guard cũ đọc nhầm `/bin/busybox` của host nên bỏ qua; nay chroot-con đọc trong rootfs, trả `rootfs la … may nay la …`; regression test nằm trong P0 |
+
+Phát hiện thêm khi đo bundle: `pack_multi` từng tar cả thư mục staging `img-0/` (rootfs đầy đủ)
+bên cạnh 2 tar biến thể, làm bundle **66.303.064 B** thay vì **44.093.843 B**. Đã xoá `vdir` ngay
+sau khi tạo tar biến thể; import/run lại trên box vẫn PASS. Đây là bloat vận chuyển, không phải
+RAM thường trú.
 
 Bài học vận hành: harness laptop có thể có binfmt/qemu làm ca sai arch "chạy được"; phải kiểm trên
 box (không qemu) mới là bằng chứng. `--emulate` chỉ để debug, không dùng production.

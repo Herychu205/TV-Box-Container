@@ -1588,9 +1588,15 @@ Chạy lại toàn bộ sau khi thêm demo ML, dùng đúng binary 2.1.0 đã bu
   `numpy.libs/libgfortran-…so chua ELF x86_64 (can aarch64)`, không tạo bundle.
 - **Ca tưởng pure Python**: `requests==2.32.3` kéo wheel `charset_normalizer` có
   `cd.cpython-312-x86_64-linux-musl.so` → guard từ chối đúng. Pin `charset-normalizer==2.1.1`
-  (wheel `py3-none-any`) thì export aarch64 thành công: bundle 66.303.064 B sha256
-  `505a8dc1f899c1003eedaaaa45b366bbe8b205769065afd95fc1e70f9001765d`; box import chọn
-  `aarch64`, chạy in `requests 2.32.3` / `example.com`.
+  (wheel `py3-none-any`) thì export aarch64 thành công: bundle **44.093.843 B** sha256
+  `26a7724b10ccf821ee42caacc4059f49660590cb9a52be39d39353671c321b9b`; box import chọn
+  `aarch64`, chạy in `requests 2.32.3` / `example.com`. (Trước khi bỏ staging: 66.303.064 B
+  sha `505a8dc1f899c1003eedaaaa45b366bbe8b205769065afd95fc1e70f9001765d`.)
+- **Bloat bundle**: `pack_multi` tar cả thư mục staging `img-0/` (rootfs đầy đủ) bên cạnh 2 tar
+  biến thể. Đã xoá `vdir` sau khi tạo tar; bundle 66.303.064 B → **44.093.843 B** (giảm 22,2 MB,
+  33,5%), import/run lại trên box PASS. Test P1.8 thêm assert bundle không có `./img-`.
+- **Box full suite sau fix bundle**: **194 PASS / 0 FAIL / 1 SKIP / 195**, p50 T7 **69 ms**;
+  `multi export` + `multi import` PASS.
 - **Xoá file trong app delta**: `RUN rm /etc/alpine-release` → biến thể aarch64 không còn file
   (đường exact delta). Fallback khi thiếu base nguồn vẫn bỏ qua `D`; đã ghi thành giới hạn cần
   siết trong `demo-cross-ship/README.md` §8, chưa sửa trong phiên này.
