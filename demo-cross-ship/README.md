@@ -1,18 +1,19 @@
-# Bộ demo minicontainer — 3 phiên bản (22/11/2026)
+# Bộ demo minicontainer — 4 phiên bản (03/12/2026)
 
 | Demo | Cái gì được chứng minh | entry point | Kết quả log |
 |---|---|---|---|
 | **v1** (folder này) | Ship **1 bundle đa kiến trúc**: weather.py (Open-Meteo) box→laptop, repoinfo.py (GitHub API) laptop→box; runtime tự chọn biến thể x86_64/aarch64; phản diện: bundle chỉ x86 trên box → `Exec format error` | `bash demo-cross-ship.sh` | `results/` |
 | **v2** (`demo-ver2/`) | `pip install` bình thường: pip tự chọn wheel theo CPU. Gửi nhầm → laptop giả lập chậm ~6×, box `Exec format error`; build tại chỗ → chạy | `bash demo-ver2/demo-ver2.sh` | `demo-ver2/results-normal/` |
 | **v3** (`demo-v3/`) | HAL dịch phần cứng: cùng 1 Python, tự chọn backend `amlogic` (`ttyAML0`) / `pc_x86` (`ttyS*`); ép sai → `WRONG_BACKEND`. Box và laptop cùng build OCI native từ `python:3.12-alpine` | `bash demo-v3/demo-v3.sh` | `demo-v3/results-v3/` |
+| **ML** (`demo-ml/`) | Train decision tree (scikit-learn) trong minicontainer trên laptop → model JSON thuần → image suy luận không native wheel → `export --arch=aarch64` → box chạy native, cùng accuracy/hash; laptop `e_machine=62`, box `e_machine=183` | `bash demo-ml/demo-ml.sh` | `demo-ml/results-ml/` |
 
 Chạy demo nào cũng cần:
 ```bash
 cd demo-cross-ship && ./build-local.sh    # 1 lần: build binary aarch64 + x86_64 từ source
 BOX=<IP_BOX> SSHPASS_FILE=<file chứa mật khẩu SSH> bash <script>
 ```
-Không IP/mật khẩu nào nằm trong file. Số liệu cả 3 demo đã ghi vào `progress/VERIFICATION_LOG.md`.
-Không chạy `build-local.sh` thì mỗi script tự tải binary từ release GitHub `v2.0.0`.
+Không IP/mật khẩu nào nằm trong file. Số liệu cả 4 demo đã ghi vào `progress/VERIFICATION_LOG.md`.
+Không chạy `build-local.sh` thì mỗi script tự tải binary từ release GitHub tương ứng (`v2.0.0` cho v1/v2, `v2.1.0` cho v3/ML).
 
 Mỗi bước in 4 dòng trước khi chạy: `MÁY` (đang thao tác ở máy nào), `VIỆC` (làm gì),
 `GÕ` (đúng lệnh người dùng gõ), `THẤY` (kết quả mong đợi) — sau đó mới là output thật.

@@ -1521,3 +1521,33 @@ Demo (binary local 2.1.0; IP/mật khẩu lấy từ biến môi trường, khô
 Ghi chú phương pháp: B1 là số startup thực (không cộng overhead tạo process `date`); B2 là mẫu
 so sánh với bảng cũ N=20 (p50 64 ms) và có overhead 2 process `date` mỗi lần. Trước khi bench đã
 xoá 5 container STOPPED còn lại từ demo; không còn cgroup `minicontainer-*`.
+
+## Rerun xác nhận v2.1.0 + demo ML decision tree (2026-12-03 12:15)
+
+Chạy lại toàn bộ sau khi thêm demo ML, dùng đúng binary 2.1.0 đã build:
+
+- Box S905W: **194 PASS / 0 FAIL / 1 SKIP / 195** (SKIP `P3.8 --emulate`); test.sh và
+  `tests/fixtures/` được copy lại từ repo trước khi chạy.
+- Ubuntu 24.04 host (`local-test.sh`, harness Docker): **185 PASS / 0 FAIL / 10 SKIP / 195**.
+- **Demo ML mới** (`demo-cross-ship/demo-ml/`): DecisionTreeClassifier(max_depth=3) trên Iris,
+  train trong minicontainer trên laptop (scikit-learn 1.5.2, `python:3.12-slim`): 105 train / 45
+  test, 9 node, train accuracy **0.980952**, test accuracy **0.977778**; model JSON 608 B,
+  sha256 `9a6c622e845dc1f63a032069911c72c0b7dfa85ee0b214ca9afe17f3e6b004e2`.
+  Image suy luận `python:3.12-alpine` chỉ có `app.py` + `model.json` + `test.json` (không
+  numpy/sklearn), chạy laptop: accuracy 0.977778, `elf_e_machine=62`, predictions sha
+  `595f382600e519777e9e676c4495176bf9ab1f56901fd652a15d7a77a18384f1`.
+  `export --arch=aarch64` ra bundle 52 MB sha256 `2fd3e572fecc6e1fbf22da36e4be4f492d9ec82a66a6f8c38eeef09ca03d74cc`;
+  box import tự chọn `aarch64`, chạy `elf_e_machine=183`, cùng accuracy/model sha/predictions sha.
+  Các lệnh cơ bản cũng kiểm trong demo: `run -d` → `ps` RUNNING → `logs` OK → `stop` →
+  STOPPED → `rm`; `images`, `export`, `import` đều chạy.
+- **v1** rerun: weather bundle `8acbf81e..fb5e` (53.217.475 B) import laptop chọn x86_64,
+  chạy native (26.4 C / 79 %); repoinfo bundle `25c22ad0..95eb` (53.566.968 B) import box chọn
+  aarch64; bundle chỉ x86 `184dcd02..e49e` (17.7 MB) đúng `Exec format error`.
+- **v2** rerun: box build native aarch64 (Pillow 13.0.0, `cpu_ms=12.1`, e_machine 183); bundle
+  ARM `06e68960..d7b0` chạy qemu trên laptop `cpu_ms=3.9`, e_machine 183; laptop build native
+  x86 `cpu_ms=0.7`, e_machine 62, bundle `1eeddfdd..f6e8`; box chạy bundle x86 → `Exec format
+  error`, rồi build native lại OK.
+- **v3** rerun: box auto amlogic OK (UART=1 `ttyAML0`, 58 C), ép pc_x86 → `WRONG_BACKEND`, ép
+  amlogic OK (60 C); laptop auto pc_x86 OK (UART=32, 66 C), ép amlogic → `WRONG_BACKEND`, ép
+  pc_x86 OK (70 C); bundle `d2053640..0640` import laptop chọn x86_64, chạy native.
+- Không tag/release; chờ xác nhận.

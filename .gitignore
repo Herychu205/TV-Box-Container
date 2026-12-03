@@ -38,3 +38,7 @@ deploy/*.pass
 
 # Python bytecode
 __pycache__/
+
+# ML demo generated artifacts
+demo-cross-ship/demo-ml/work/
+demo-cross-ship/demo-ml/results-ml/

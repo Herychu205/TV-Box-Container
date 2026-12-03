@@ -6,7 +6,7 @@
 > Ubuntu 24.04 host **185 PASS / 0 FAIL / 10 SKIP** (đo 2026-12-03) · gate P6.4 **10/10** ·
 > binary musl **292.400 B** (aarch64 Buildroot) / 1.205.696 B (x86_64 glibc harness), cả hai < 300 KB ·
 > p50 **~61 ms** trên box · `/dev/watchdog` reset thật đã kiểm · journald thật · 4 arch build < 300 KB ·
-> ship container 2 chiều laptop↔box đã chạy thật · **việc còn lại: tag/release v2.1.0 sau xác nhận, soak 24 h**.
+> ship container 2 chiều laptop↔box đã chạy thật · demo ML decision tree train trong minicontainer trên laptop rồi box chạy native aarch64 (e_machine=183) đã chạy thật · **việc còn lại: tag/release v2.1.0 sau xác nhận, soak 24 h**.
 
 ## 1. Thứ tự đọc (khoảng 25 phút)
 
