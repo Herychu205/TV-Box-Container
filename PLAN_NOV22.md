@@ -1,5 +1,27 @@
 # Kế hoạch 22/11/2026 — biến "đóng gói source" thành tính năng của minicontainer
 
+## Trạng thái triển khai — 2026-12-03 (v2.1.0)
+
+- [x] **A1** `build.c` ghi `base=` và `delta` A/M/D, không snapshot toàn bộ rootfs base.
+- [x] **A2** `multiarch.c`: `export --arch=T [--base=REF]`, tạo base đích trong store tạm, áp A/M,
+  xoá D, đóng gói native + target + `multiarch.json`; guard ELF 20 byte (`e_machine` offset 18).
+- [x] **A3** parse `--arch/--base`, `do_export_multi`, usage ở `main.c`/`cli.c`/`common.h`.
+- [x] **A4** test trong `build/test.sh` (195 case): COPY-only cross export/import, meta arch,
+  byte round-trip, native ELF bị chặn, thiếu base báo đúng câu, `--base` cứu ảnh không delta.
+- [x] **A5** `demo-cross-ship.sh` A4 chỉ còn một lệnh `export --arch=x86_64`; NOTE/README đã sửa.
+- [x] **A6** thiếu biến thể nguồn/đích báo rõ arch file, arch máy và gợi ý rebuild/pull.
+- [x] **B1** box và laptop cùng build OCI từ `demo-v3/app/Dockerfile` (`FROM python:3.12-alpine`
+  + `COPY hwprobe.py`), box dùng `--image` thay `--rootfs /opt/rootfs-python-edge`.
+- [x] **B2** một bundle chứa hai biến thể; `import` tự chọn arch, log có `chon bien the <arch>`.
+- [x] **B3** giữ 2 ca HAL cố tình sai: `pc_x86` trên box, `amlogic` trên laptop.
+- [x] **B4** thêm 2 ca ép đúng (`amlogic` trên box, `pc_x86` trên laptop): status `OK`,
+  `selected_by: "forced"`; grep đủ 6 ca.
+- [x] **B5** README v3 dùng thông điệp "ship 1 image đa arch chạy native + HAL dịch phần cứng",
+  giữ bảng `HW_BACKEND` và công thức `OK if not missing else (WRONG_BACKEND if forced else PARTIAL)`.
+
+Phần `pack`/`unpack` ở đầu tài liệu vẫn là đề xuất riêng, **chưa làm trong đợt v2.1.0**; ba demo
+vẫn gửi build context bằng `tar` của hệ điều hành. Task A/B ở trên mới là phạm vi đã giao và đã xong.
+
 ## 1. Bối cảnh
 
 3 demo hiện gửi **build context** (thư mục `app-box/`, `app/`, `hwprobe.py`) bằng lệnh shell:

@@ -152,7 +152,8 @@ set -eu
 MC=/usr/local/bin/minicontainer
 $MC pull --platform=linux/arm64 python:3.12-alpine 2>&1 | tail -1
 $MC build --no-cache --platform=linux/arm64 -t app-arm:1 /root/demo-mc/ver2-normal/app 2>&1 | grep -E "Downloading pillow-|build:" | tail -4
-$MC run -d --name app-arm --image=app-arm-1 --ram=128M --net=bridge python /app/app.py
+$MC rm -f app-arm >/dev/null 2>&1 || true
+$MC run -d --name app-arm --image=app-arm-1 --ram=128M --net=isolated python /app/app.py
 sleep 8
 OUT=$($MC logs app-arm); echo "$OUT"
 echo "$OUT" | grep -q "\"elf_e_machine\": 183"
@@ -177,7 +178,7 @@ set +e
 MC=/usr/local/bin/minicontainer
 $MC import /demo/demo-ver2/results-normal/app-arm-from-box.tar.gz
 $MC rm -f ship-wrong >/dev/null 2>&1 || true
-$MC run -d --name ship-wrong --image=app-arm-1 --ram=128M --net=bridge python /app/app.py 2>&1
+$MC run -d --name ship-wrong --image=app-arm-1 --ram=128M --net=isolated python /app/app.py 2>&1
 sleep 8
 OUT=$($MC logs ship-wrong 2>&1); echo "$OUT" | grep -oE "\"elf_e_machine\": [0-9]+|\"cpu_ms\": [0-9.]+" | tr "\\n" " "; echo
 if echo "$OUT" | grep -q "\"elf_e_machine\": 183"; then
@@ -193,7 +194,7 @@ MC=/usr/local/bin/minicontainer
 $MC pull --platform=linux/amd64 python:3.12-alpine 2>&1 | tail -1
 $MC build --no-cache --platform=linux/amd64 -t app-x86:1 /demo/demo-ver2/app 2>&1 | grep -E "Downloading pillow-|build:" | tail -4
 $MC rm -f build-right >/dev/null 2>&1 || true
-$MC run -d --name build-right --image=app-x86-1 --ram=128M --net=bridge python /app/app.py
+$MC run -d --name build-right --image=app-x86-1 --ram=128M --net=isolated python /app/app.py
 sleep 8
 OUT=$($MC logs build-right); echo "$OUT"
 echo "$OUT" | grep -q "\"elf_e_machine\": 62"
@@ -221,7 +222,7 @@ set +e
 MC=/usr/local/bin/minicontainer
 $MC import /root/demo-mc/ver2-normal/app-x86-from-laptop.tar.gz
 $MC rm -f ship-wrong2 >/dev/null 2>&1 || true
-$MC run -d --name ship-wrong2 --image=app-x86-1 --ram=128M --net=bridge python /app/app.py 2>&1
+$MC run -d --name ship-wrong2 --image=app-x86-1 --ram=128M --net=isolated python /app/app.py 2>&1
 sleep 6
 OUT=$($MC logs ship-wrong2 2>&1); echo "$OUT" | head -1
 echo "=> FAIL DO: ảnh từ laptop có .so x86_64, box không chạy được"
@@ -233,7 +234,7 @@ MC=/usr/local/bin/minicontainer
 $MC pull --platform=linux/arm64 python:3.12-alpine 2>&1 | tail -1
 $MC build --no-cache --platform=linux/arm64 -t app-arm:1 /root/demo-mc/ver2-normal/app 2>&1 | grep -E "Downloading pillow-|build:" | tail -4
 $MC rm -f build-right2 >/dev/null 2>&1 || true
-$MC run -d --name build-right2 --image=app-arm-1 --ram=128M --net=bridge python /app/app.py
+$MC run -d --name build-right2 --image=app-arm-1 --ram=128M --net=isolated python /app/app.py
 sleep 8
 OUT=$($MC logs build-right2); echo "$OUT"
 echo "$OUT" | grep -q "\"elf_e_machine\": 183"

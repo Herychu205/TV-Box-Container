@@ -4,7 +4,7 @@
 |---|---|---|---|
 | **v1** (folder này) | Ship **1 bundle đa kiến trúc**: weather.py (Open-Meteo) box→laptop, repoinfo.py (GitHub API) laptop→box; runtime tự chọn biến thể x86_64/aarch64; phản diện: bundle chỉ x86 trên box → `Exec format error` | `bash demo-cross-ship.sh` | `results/` |
 | **v2** (`demo-ver2/`) | `pip install` bình thường: pip tự chọn wheel theo CPU. Gửi nhầm → laptop giả lập chậm ~6×, box `Exec format error`; build tại chỗ → chạy | `bash demo-ver2/demo-ver2.sh` | `demo-ver2/results-normal/` |
-| **v3** (`demo-v3/`) | HAL dịch phần cứng: cùng 1 Python, tự chọn backend `amlogic` (`ttyAML0`) / `pc_x86` (`ttyS*`); ép sai → `WRONG_BACKEND`. Dùng rootfs Buildroot `python-edge` | `bash demo-v3/demo-v3.sh` | `demo-v3/results-v3/` |
+| **v3** (`demo-v3/`) | HAL dịch phần cứng: cùng 1 Python, tự chọn backend `amlogic` (`ttyAML0`) / `pc_x86` (`ttyS*`); ép sai → `WRONG_BACKEND`. Box và laptop cùng build OCI native từ `python:3.12-alpine` | `bash demo-v3/demo-v3.sh` | `demo-v3/results-v3/` |
 
 Chạy demo nào cũng cần:
 ```bash
@@ -51,7 +51,7 @@ Không có IP hay mật khẩu nào nằm trong file. Trước khi chạy:
 export BOX=<IP_BOX>
 export SSHPASS_FILE=<đường_dẫn_file_chứa_mật_khẩu_SSH>   # chmod 600
 cd demo-cross-ship
-./build-local.sh          # 1 lần: binary 2.0.1-dev cho cả 2 arch
+./build-local.sh          # 1 lần: binary 2.1.0 cho cả 2 arch
 bash demo-cross-ship.sh
 ```
 
@@ -87,15 +87,15 @@ in ra JSON gồm nhiệt độ, độ ẩm, mã thời tiết, thời điểm qu
 
 | Bước | Lệnh chính | Kết quả đo được |
 |---|---|---|
-| **A1** | `build-local.sh` → scp `minicontainer-linux-aarch64` lên box (hoặc `curl` release) + `sha256sum` | sha256 `ef0016ff…f9972` (aarch64 musl tĩnh, 288.304 B, `2.0.1-dev`) |
-| **A2** | `install -m755 … /usr/local/bin/minicontainer` + `minicontainer check` | `minicontainer 2.0.1-dev (aarch64, musl, static)`; 11/11 dòng `ok` (kernel `6.18.38-meson64`, cgroup v2, userns, xattr, iptables, curl, RAM 1804 MB, disk 7198 MB); 1 cảnh báo overlayfs (không dùng) |
-| **A3** | `pull --platform=linux/arm64 python:3.12-alpine` → `build --platform=linux/arm64 -t weather-arm:1` → `run -d --net=bridge` | Build xanh; log: `{"program":"weather.py","temperature_2m_C":20.0,"relative_humidity_2m_pct":93,"observed_at":"2026-11-23T00:15","ran_on":{"arch":"aarch64","kernel":"6.18.38-meson64","pid":1}}` |
-| **A4** | `pull --platform=linux/amd64 python:3.12-alpine` → `build --platform=linux/amd64 -t weather-x86:1` → `export --arch=x86_64 weather-arm-1 weather-x86-1 -o weather-multi.tar.gz` | **1 bundle 34 MB** chứa `aarch64.tar` + `x86_64.tar` + `multiarch.json`, sha256 `bf3bb9b0…4416` |
-| **A5** | `scp` bundle từ box về laptop | sha256 trên laptop **khớp** `bf3bb9b0…4416` |
-| **A6** | laptop `import weather-multi.tar.gz` → `run -d ... --image=weather-arm-1 ...` → `logs` | Runtime in `chon bien the x86_64 (may nay x86_64)`, chạy native **x86_64 / kernel 6.8.0-124-generic**. Log: cùng `temperature_2m_C:20.0`, humidity 93, `program:weather.py`, `pid:1` |
+| **A1** | `build-local.sh` → scp `minicontainer-linux-aarch64` lên box (hoặc `curl` release) + `sha256sum` | sha256 `b7adbcc4…99ab` (aarch64 musl tĩnh, 292.400 B, `2.1.0`) |
+| **A2** | `install -m755 … /usr/local/bin/minicontainer` + `minicontainer check` | `minicontainer 2.1.0 (aarch64, musl, static)`; 11/11 dòng `ok` (kernel `6.18.38-meson64`, cgroup v2, userns, xattr, iptables, curl, RAM 1804 MB, disk 7037 MB); 1 cảnh báo overlayfs (không dùng) |
+| **A3** | `pull --platform=linux/arm64 python:3.12-alpine` → `build --platform=linux/arm64 -t weather-arm:1` → `run -d --net=bridge` | Build xanh; log: `{"program":"weather.py","temperature_2m_C":26.0,"relative_humidity_2m_pct":81,"observed_at":"2026-12-03T11:15","ran_on":{"arch":"aarch64","kernel":"6.18.38-meson64","pid":1}}` |
+| **A4** | `export --arch=x86_64 weather-arm-1 -o weather-multi.tar.gz` (không pull/build riêng bản x86) | 1 lệnh: tự tải base x86_64 vào store tạm, ghép delta app, ra **1 bundle** chứa `aarch64.tar` + `x86_64.tar` + `multiarch.json` |
+| **A5** | `scp` bundle từ box về laptop | sha256 trên laptop **khớp** `a94ea936…ac55` (53.211.703 B) |
+| **A6** | laptop `import weather-multi.tar.gz` → `run -d ... --image=weather-arm-1 ...` → `logs` | Runtime in `chon bien the x86_64 (may nay x86_64)`, chạy native **x86_64 / kernel 6.8.0-124-generic**. Log: cùng `temperature_2m_C:26.0`, humidity 81, `program:weather.py`, `pid:1` |
 
-→ **Cùng một Dockerfile**, build 2 arch trên box; chương trình chạy native ở đích, dữ liệu thời
-tiết trả về nhất quán giữa hai máy.
+→ **Cùng một Dockerfile**, box chỉ build bản arm64; `export` tạo bản x86_64 từ delta app. Chương
+trình chạy native ở đích, dữ liệu thời tiết trả về nhất quán giữa hai máy.
 
 ---
 
@@ -107,9 +107,9 @@ số sao, branch mặc định và mô tả, rồi in kèm `arch/kernel/hostname
 
 | Bước | Lệnh chính | Kết quả đo được |
 |---|---|---|
-| **B1** | dùng `minicontainer-linux-x86_64` build từ source + verify sha256 | sha256 `7e23a80e…08364`, `minicontainer 2.0.1-dev (x86_64, glibc, static)` |
+| **B1** | dùng `minicontainer-linux-x86_64` build từ source + verify sha256 | sha256 `d91813e6…c40bb`, `minicontainer 2.1.0 (x86_64, glibc, static)` |
 | **B2** | `minicontainer check` trong harness | 12/12 `ok`, kernel `6.8.0-124-generic`, cgroup v2, overlayfs `yes`, RAM 15694 MB |
-| **B3** | laptop `pull amd64` → `build x86` → `run` thử → `pull arm64` → `build arm` → `export` | Log local: `{"program":"repoinfo.py","repo":"NAMKHANH145/TV-Box-Container","stars":0,"default_branch":"main","arch":"x86_64","kernel":"6.8.0-124-generic"}`; bundle đa kiến trúc **34 MB** sha `b0f787e2…604b` + bundle chỉ x86 **17 MB** sha `cec131db…51f6` |
+| **B3** | laptop `pull amd64` → `build x86` → `run` thử → `pull arm64` → `build arm` → `export` | Log local: `{"program":"repoinfo.py","repo":"NAMKHANH145/TV-Box-Container","stars":0,"default_branch":"main","arch":"x86_64","kernel":"6.8.0-124-generic"}`; bundle đa kiến trúc **52 MB** sha `a9588b9b…c6e4` + bundle chỉ x86 **17 MB** sha `9c8f82a1…0ee3` |
 | **B4** | `scp` 2 bundle lên box | sha256 trên box **khớp** cả hai |
 | **B5** | box thử bundle chỉ x86 → `Exec format error` (FAIL ĐỘ); import bundle đa arch → `chon bien the aarch64`, chạy native | Log: cùng repo/stars/branch, `arch:aarch64`, `kernel:6.18.38-meson64`, `pid:1` |
 
@@ -149,7 +149,7 @@ số sao, branch mặc định và mô tả, rồi in kèm `arch/kernel/hostname
 | Bundle | `weather-multi.tar.gz` (34 MB) | `repoinfo-multi.tar.gz` (34 MB) |
 | Xác nhận ở đích | `arch:x86_64`, cùng nhiệt độ 20.0°C | `arch:aarch64`, cùng repo/stars |
 
-Kết luận: minicontainer `2.0.1-dev` **build – đóng gói – ship – import – chạy native** được cả hai
+Kết luận: minicontainer `2.1.0` **build – đóng gói – ship – import – chạy native** được cả hai
 chiều giữa TV Box và laptop mà không cần Docker daemon, không dùng qemu, chỉ với 1 binary tĩnh.
 
 Thời gian chạy toàn script lần này: **00:27:11 → 00:30:33 (≈ 3 phút 22 giây)**, đã có binary local

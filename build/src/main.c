@@ -73,23 +73,8 @@ int main(int argc, char **argv) {
             else { fprintf(stderr, "Usage: %s ps [--json]\n", argv[0]); return 1; }
         return do_ps(json);
     }
-    if (argc >= 4 && strcmp(argv[1], "export") == 0) {
-        const char *out = NULL;
-        int multi = 0;
-        for (int i = 2; i < argc; i++) {
-            if (!strcmp(argv[i], "-o")) {
-                if (i + 1 < argc) out = argv[++i];
-                continue;
-            }
-            if (!strncmp(argv[i], "--output=", 9)) { out = argv[i] + 9; continue; }
-            if (argv[i][0] != '-' && i > 2 &&
-                strcmp(argv[i - 1], "-o") != 0 && strncmp(argv[i - 1], "--output=", 9) != 0)
-                multi = 1;
-        }
-        if (multi) return do_export_multi(argc, argv);
-        if (!out) { fprintf(stderr, "Usage: %s export <image> -o <bundle.tar.gz>\n", argv[0]); return 1; }
-        return do_export(argv[2], out);
-    }
+    if (argc >= 2 && strcmp(argv[1], "export") == 0)
+        return do_export_multi(argc, argv);
     if (argc >= 3 && strcmp(argv[1], "import") == 0) {
         const char *key = NULL;
         for (int i = 3; i < argc; i++) {

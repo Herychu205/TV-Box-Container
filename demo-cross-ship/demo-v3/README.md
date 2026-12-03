@@ -1,21 +1,48 @@
-# Demo v3 — HAL dịch phần cứng: cùng 1 app, tự nhận diện board
+# Demo v3 — ship 1 image đa arch chạy native + HAL dịch phần cứng
 
 Chạy: `../build-local.sh` (1 lần) rồi `BOX=<IP_BOX> SSHPASS_FILE=<file> bash demo-v3.sh`
-Log thật: `results-v3/*.log` · lần cuối 01:21:14 → 01:21:43 (~29 giây, binary `2.0.1`).
-Mỗi bước in `MÁY / VIỆC / GÕ / THẤY` trước khi chạy lệnh thật. Output có 2 dòng: JSON (để script
-kiểm chứng) + 1 dòng tóm tắt `=> backend=... | uart=... | ... | status=...` để đọc nhanh, kèm 1 dòng
-`XÁC NHẬN` sau mỗi ca.
+Log thật: `results-v3/*.log`.
+
+v3 có **hai tầng** được chứng minh cùng lúc:
+
+1. **Image đa kiến trúc thật**: box và laptop cùng build từ một `app/Dockerfile`
+   (`FROM python:3.12-alpine` + `COPY hwprobe.py`), dùng `run --image=...` như nhau.
+   Box chỉ build bản aarch64; `export --arch=x86_64` tự tạo biến thể x86_64 từ delta app.
+   Một file `.tar.gz` đi qua mạng, đầu nhận `import` tự chọn đúng biến thể.
+2. **Lớp HAL**: cùng `hwprobe.py` dịch tên thiết bị thật (`ttyAML*` / `ttyS*`) thành
+   `uart/gpio/i2c/thermal`, tự chọn backend `amlogic` / `pc_x86`.
 
 ---
 
-## 1. Ý tưởng (khác hẳn v1/v2)
+## 1. Cùng một Dockerfile, hai lần build native
 
-v1 ship **image**, v2 ship **image + pip**. v3 ship **một file Python duy nhất**, chạy trên:
+```dockerfile
+FROM python:3.12-alpine
+COPY hwprobe.py /hwprobe.py
+CMD ["python", "/hwprobe.py"]
+```
 
-- **Box**: rootfs **Buildroot `python-edge`** có sẵn (`/opt/rootfs-python-edge`, Python 3.14) — đồ cũ của dự án.
-- **Laptop**: image OCI `python:3.12-alpine` (stdlib, không cần cài gì).
+| Máy | Build | Chạy |
+|---|---|---|
+| Box (Amlogic S905W, aarch64) | `build --platform=linux/arm64 -t hwprobe-box:1 app` | `run --rm --image=hwprobe-box-1 ... python /hwprobe.py` |
+| Laptop (x86_64) | `build --platform=linux/amd64 -t hwprobe-lap:1 app` | `run --rm --image=hwprobe-lap-1 ... python /hwprobe.py` |
 
-Hai môi trường này **khác nhau ở tên thiết bị gốc**:
+Không còn `--rootfs /opt/rootfs-python-edge`; cả hai đầu đều là image OCI. Box chỉ build
+bản native của nó, không pull/build bản x86 trước khi export.
+
+Bundle duy nhất:
+
+```bash
+minicontainer export --arch=x86_64 hwprobe-box-1 -o hwprobe-multi.tar.gz
+# -> multiarch.json + aarch64.tar + x86_64.tar
+scp root@<IP_BOX>:/root/demo-mc/hwprobe-multi.tar.gz results-v3/
+minicontainer import results-v3/hwprobe-multi.tar.gz
+# import: bundle da kien truc — chon bien the x86_64 (may nay x86_64)
+```
+
+---
+
+## 2. HAL: tên thiết bị khác nhau, khái niệm chung
 
 | Khả năng logic | Box (Amlogic S905W) | Laptop (x86_64 PC) |
 |---|---|---|
@@ -25,33 +52,36 @@ Hai môi trường này **khác nhau ở tên thiết bị gốc**:
 | Nhiệt độ | ~57 °C | ~81 °C |
 | Kernel | `6.18.38-meson64` | `6.8.0-124-generic` |
 
-Code không được hard-code tên nào trong đó. Nó có **lớp HAL** dịch tên riêng của từng board
-thành **khái niệm chung** `uart / gpio / i2c / thermal`.
+Code không hard-code tên thiết bị. `detect()` chọn:
+
+```python
+forced = os.environ.get("HW_BACKEND")
+if forced in BACKENDS: return forced, "forced"
+if glob.glob("/hostdev/ttyAML*"): return "amlogic", "auto:ttyAML"
+if glob.glob("/hostdev/ttyS*"): return "pc_x86", "auto:ttyS"
+```
+
+`status = OK if spec and not missing else (WRONG_BACKEND if how == "forced" else PARTIAL)`.
+Vì vậy **ép đúng vẫn OK**, chỉ khác `selected_by: forced`; ép sai mới `WRONG_BACKEND`.
 
 ---
 
-## 2. Cơ chế chung của cả 2 máy
+## 3. Sáu ca được grep khẳng định
 
-minicontainer dùng cùng một lệnh trên cả hai đầu để đưa phần cứng thật vào sandbox:
+| Case | Máy | `HW_BACKEND` | Kỳ vọng |
+|---|---|---|---|
+| A1 | Box | (không) | `amlogic`, `auto:ttyAML`, UART=1, **OK** |
+| A2 | Box | `pc_x86` | UART=0, `missing=[uart]`, **WRONG_BACKEND** |
+| A3 | Box | `amlogic` | `selected_by: forced`, **OK** |
+| B1 | Laptop | (không) | `pc_x86`, `auto:ttyS`, UART=32, **OK** |
+| B2 | Laptop | `amlogic` | UART=0, `missing=[uart]`, **WRONG_BACKEND** |
+| B3 | Laptop | `pc_x86` | `selected_by: forced`, **OK** |
 
-```bash
---mount bind:/dev:/hostdev:ro,rbind
---mount bind:/sys:/hostsys:ro,rbind
-```
+B4 gửi đúng 1 bundle; B5 `import` in `chon bien the x86_64` rồi chạy native trên laptop.
+Script không chỉ in JSON: mỗi ca có `grep -q` cho `status`, `backend`, `selected_by` và
+`uart.count` tương ứng, sai là script dừng.
 
-> Phải dùng `rbind`. `bind` thường bị `EINVAL` vì runtime tạo mount point bằng `mkdir_p`
-> (thành thư mục); `rbind` mới bind được cây thiết bị. Sysfs mount thuần thì bị `EPERM` trong userns.
-
-HAL đọc `/hostdev/...` và `/hostsys/class/thermal/...`, rồi tự chọn backend:
-
-```python
-if glob.glob("/hostdev/ttyAML*"): backend = "amlogic"
-elif glob.glob("/hostdev/ttyS*"): backend = "pc_x86"
-```
-
-Có thể ép sai bằng `--env HW_BACKEND=...` để làm phản diện.
-
-### Cách đọc output (chỗ dễ nhầm nhất)
+### Cách đọc output
 
 ```text
 => backend=amlogic (auto:ttyAML) | uart=1 | gpio=2 | i2c=1 | 57.0C | missing=[] | OK
@@ -59,59 +89,44 @@ Có thể ép sai bằng `--env HW_BACKEND=...` để làm phản diện.
 
 | Trường | Nghĩa |
 |---|---|
-| `backend` | board mà HAL **đã chọn**: `amlogic` (có `ttyAML*`) hoặc `pc_x86` (có `ttyS*`) |
-| `auto:ttyAML` / `forced` | tự nhận diện, hay bị ép qua `HW_BACKEND=` |
-| `uart / gpio / i2c` | số thiết bị tìm thấy **theo backend đang dùng** (không phải số thiết bị vật lý) |
-| `missing` | khả năng bị mất do chọn sai backend — ở đây `['uart']` là dấu hiệu ép sai |
-| `status` | `OK` = backend khớp board; `WRONG_BACKEND` = ép sai |
-| `soc_hint` | chỉ là gợi ý hiển thị, không quyết định logic |
-
-Vì vậy cùng một box, auto có `uart=1` nhưng ép `pc_x86` thì `uart=0` → `WRONG_BACKEND`.
-Script đã thêm `grep` khẳng định 4 ca này, không chỉ in JSON cho xem.
+| `backend` | board HAL đã chọn: `amlogic` hoặc `pc_x86` |
+| `selected_by` | `auto:ttyAML`, `auto:ttyS`, `forced` |
+| `uart / gpio / i2c` | số thiết bị tìm thấy theo backend đang dùng |
+| `missing` | khả năng bị mất do chọn sai backend |
+| `status` | `OK` / `WRONG_BACKEND` / `PARTIAL` |
 
 ---
 
-## 3. Kết quả thật
+## 4. File
 
-| Case | Máy / rootfs | backend | UART | GPIO | I2C | Nhiệt | status |
-|---|---|---|---|---|---|---|---|
-| A1 auto | Box / Buildroot `python-edge` | `amlogic` (auto:ttyAML) | 1 × ttyAML0 | 2 | 1 | ≈57 °C | **OK** |
-| A2 ép sai | Box / Buildroot | `pc_x86` (forced) | **0** | 2 | 1 | ≈57 °C | **WRONG_BACKEND**, `missing=['uart']` |
-| B1 auto | Laptop / OCI alpine | `pc_x86` (auto:ttyS) | 32 × ttyS* | 1 | 17 | ≈81 °C | **OK** |
-| B1 ép sai | Laptop / OCI alpine | `amlogic` (forced) | **0** | 1 | 17 | ≈81 °C | **WRONG_BACKEND**, `missing=['uart']` |
-
-Cùng `program=hwprobe.py (HAL)`, cùng `pid=1`, nhưng `soc_hint` đổi theo backend:
-`Amlogic S905W (meson)` ↔ `x86_64 PC`.
-
----
-
-## 4. Câu nói khi demo
-
-> "Em ship đúng một file Python. Trên box nó tự thấy `ttyAML0` và chọn backend Amlogic; trên
-> laptop nó thấy 32 cổng `ttyS` và chọn backend PC. Ứng dụng chỉ hỏi 'có UART không, có bao
-> nhiêu GPIO, nhiệt độ bao nhiêu' — không biết tên thiết bị của từng máy. Em thử ép sai backend
-> thì UART biến mất, báo `WRONG_BACKEND` ngay. Đó là lớp dịch mà một dự án cần có khi chạy trên
-> phần cứng khác nhau."
-
-So sánh với v2: v2 dạy **pip chọn wheel theo CPU**; v3 dạy **app chọn driver/device theo board**.
-Hai tầng khác nhau của cùng một vấn đề "chạy được trên máy khác".
-
----
-
-## 5. File
-
-```
+```text
 demo-v3/
-├── hwprobe.py          # HAL + bang dich backend (stdout JSON)
-├── app/Dockerfile      # OCI cho laptop: FROM python:3.12-alpine, COPY hwprobe.py
-├── demo-v3.sh          # 6 buoc: P1 P2 A1 A2 B1(+ep sai) Z
+├── app/Dockerfile          # FROM python:3.12-alpine + COPY hwprobe.py
+├── app/hwprobe.py          # HAL + bảng dịch backend
+├── demo-v3.sh              # P1 P2 A1-A4 B1-B5 Z
 ├── README.md
-└── results-v3/*.log    # JSON that tu 4 lan chay (2 dung + 2 ep sai)
+└── results-v3/*.log        # log thật của lần chạy gần nhất
 ```
 
-Chạy lại: `cd demo-cross-ship && ./build-local.sh`, rồi `BOX=<IP_BOX> SSHPASS_FILE=<file> bash demo-v3/demo-v3.sh`.
-Script cài luôn binary aarch64 `2.0.1-dev` vào `/usr/local/bin/minicontainer`, đóng gói
-`hwprobe.py` thành `.tar.gz`, giải nén và đặt vào rootfs Buildroot ở bước P2.
+Chạy lại:
 
-Skipped: bind trực tiếp từng device node (`-v /dev/ttyAML0:/dev/ttyAML0`) — lỗi `Not a directory`
-do runtime tạo target bằng `mkdir_p`. Add khi: runtime hỗ trợ tạo file target cho bind device.
+```bash
+cd demo-cross-ship && ./build-local.sh
+BOX=<IP_BOX> SSHPASS_FILE=<file> bash demo-v3/demo-v3.sh
+```
+
+Script cài binary aarch64 vào `/usr/local/bin/minicontainer`, gửi build context `app/` sang box,
+build image OCI ở cả hai đầu, export một bundle, rồi chạy 6 ca HAL.
+
+---
+
+## 5. Câu nói khi demo
+
+> "Em ship đúng một image đa kiến trúc: box build bản arm64, `export` tự ghép delta app lên
+> base x86_64, đóng gói native + x86 trong một file. Laptop import tự chọn biến thể x86_64 và
+> chạy native. Trên cùng image đó, lớp HAL tự thấy `ttyAML0` trên box và `ttyS*` trên laptop;
+> em ép sai backend thì UART biến mất và báo `WRONG_BACKEND`, ép đúng thì vẫn `OK` với
+> `selected_by: forced`."
+
+So với v2: v2 dạy **pip chọn wheel theo CPU**; v3 dạy **image đa arch + app chọn driver/device
+theo board**.

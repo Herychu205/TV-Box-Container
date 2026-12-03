@@ -29,7 +29,7 @@ minicontainer --version
 ```
 
 `minicontainer --version` in ra `minicontainer 1.5.2 (aarch64, musl, static)` — nếu ghi `glibc` thì binary
-đó không phải bản chuẩn (bản chuẩn ~145 KB, glibc static thường 440–930 KB).
+đó không phải bản chuẩn (bản chuẩn ~286 KB, glibc static thường 440–930 KB).
 
 ---
 
@@ -56,7 +56,7 @@ Kiểm tra kết quả:
 
 ```bash
 file build/minicontainer   # ELF 64-bit ... ARM aarch64, statically linked, stripped
-ls -l build/minicontainer  # ~145 KB
+ls -l build/minicontainer  # ~286 KB
 ```
 
 ### 2.2. Build giống CI (4 kiến trúc, không cần cài cross-toolchain)
@@ -66,12 +66,15 @@ CI dùng image Docker Hub `muslcc/x86_64:<target>` (musl.cc chặn IP của GitH
 ```bash
 cd build
 docker run --rm -v "$PWD/..":/io -w /io/build muslcc/x86_64:aarch64-linux-musl \
-  sh -c 'rm -f minicontainer && gcc -static -O2 -Wall -o minicontainer src/*.c && strip -s minicontainer'
+  sh -c 'rm -f minicontainer && gcc -static -Os -Wall -ffunction-sections -fdata-sections \
+    -fno-unwind-tables -fno-asynchronous-unwind-tables -fno-ident \
+    -Wl,--gc-sections -Wl,--build-id=none -o minicontainer \
+    $(ls src/*.c | grep -v seccomp_strict_) && strip -s minicontainer'
 stat -c '%n %s bytes' minicontainer
 ```
 
 Thay tag bằng `x86_64-linux-musl`, `armv7l-linux-musleabihf`, `riscv64-linux-musl` khi cần.
-Gate CI: binary > 200 KB bị coi là hồi quy (thường là lẫn glibc) và build fail.
+Gate CI: binary > 300 KB bị coi là hồi quy (thường là lẫn glibc) và build fail.
 
 ### 2.3. Build + kiểm thử bằng QEMU (cho kiến trúc không có board thật)
 
@@ -365,6 +368,28 @@ Quy tắc `pack`:
 - Không ghi đè file đã có nếu thiếu `--force`; cảnh báo nếu rootfs thiếu `/bin/sh`.
 - `-o/--output` phải có tên `<profile>-rootfs.tar.gz` để `pull` tìm đúng; nếu không, `pack` cảnh báo và
   gợi ý profile theo tên thư mục.
+
+### 5.15. `export --arch` — chuẩn hoá ảnh sang kiến trúc khác
+
+Box nhỏ chỉ cần build bản native. Lệnh export đọc `base=` + `delta` trong image, tải base đích
+một lần vào store tạm, chép đúng file app, rồi đóng gói native + variant:
+
+```bash
+# trên box aarch64, image weather-arm-1 được build từ python:3.12-alpine
+minicontainer export --arch=x86_64 weather-arm-1 -o weather-multi.tar.gz
+# -> aarch64.tar + x86_64.tar + multiarch.json
+
+# trên laptop x86_64
+minicontainer import weather-multi.tar.gz
+# import: bundle da kien truc - chon bien the x86_64 (may nay x86_64)
+minicontainer run --image=weather-arm-1 python /app/weather.py
+```
+
+- `--base=REF` dùng khi image không có provenance (load/save, hand-loaded). Không có base local
+  và không có `--base` → `export: can not normalize without base; add --base=REF`.
+- Delta chỉ được chứa file app. Gặp ELF native của kiến trúc nguồn trong delta, export dừng:
+  `cannot normalize: <path> chua ELF <arch> (can <arch>)`. Không có qemu, không build lại.
+- Cùng kiến trúc nguồn → export thường, không tạo `multiarch.json`.
 
 ---
 

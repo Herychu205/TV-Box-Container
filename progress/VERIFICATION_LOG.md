@@ -1477,3 +1477,47 @@ Khong tag/release. Docs cap nhat: README.md (CLI + performance), demo-cross-ship
 - Chay lai 01:21:14 -> 01:21:43 (29 s), 4/4 khang dinh dat:
   box amlogic/57 C/OK, ep pc_x86 uart=0/WRONG_BACKEND; laptop pc_x86/81 C/OK, ep amlogic uart=0/WRONG_BACKEND.
 - README v3 them bang "Cach doc output" va cap nhat nhiet do/thoi gian.
+
+## v2.1.0 — test 195 case + 3 demo (2026-12-03)
+
+Source: version `2.1.0`; aarch64 Buildroot local **292.400 B**, x86_64 glibc harness **1.205.696 B**.
+
+Test:
+- Box S905W (binary mới deploy): **194 PASS / 0 FAIL / 1 SKIP / 195** (SKIP: `P3.8 --emulate`).
+- Ubuntu 24.04 host (`local-test.sh`, harness Docker): **185 PASS / 0 FAIL / 10 SKIP / 195**.
+- Bổ sung test cho v2.1: 7 case cho `export --arch`/normalize (`export --arch`, `multiarch.json`, import
+  chọn biến thể, thiếu base, `--base=`) và 1 case `delta` ghi `D` khi `RUN rm`; fixture xoá file
+  đổi sang `/etc/passwd` để không phụ thuộc `/bin/yes` của busybox.
+- `state.c` dùng `pid_running()` thay `access(/proc/<pid>/cmdline)` để PID zombie/đã chết được
+  báo STOPPED, tránh giữ trạng thái RUNNING giả khi PID bị tái sử dụng.
+
+Demo (binary local 2.1.0; IP/mật khẩu lấy từ biến môi trường, không ghi vào repo):
+- **v1 box→laptop + laptop→box**: weather bundle `a94ea936..ac55` (53.211.703 B) import trên laptop
+  chọn x86_64, chạy native, 26.0 C / 81 %; repoinfo bundle `a9588b9b..c6e4` (52 MB) import trên box
+  chọn aarch64; bản chỉ x86 `9c8f82a1..0ee3` (17 MB) đúng `Exec format error`. Thời gian
+  11:23:28 → 11:27:43.
+- **v2 pip**: box build `app-arm` (Pillow 13.0.0, wheel cp312 musllinux aarch64, cpu_ms 12.0) →
+  bundle `b9620b1e..c34c` (27.4 MB); laptop chạy bundle ARM qua qemu (cpu_ms 4.9, e_machine 183);
+  laptop build native x86 (cpu_ms 1.8, e_machine 62) → bundle `c7febd22..4c64` (27.6 MB); box chạy
+  bundle x86 → `Exec format error`, rồi build native lại OK. Các ca chạy `--net=isolated` vì app
+  không cần mạng; bridge không có `resolv.conf` trong image sẽ bị preflight từ chối (đúng thiết kế).
+- **v3 HAL**: box amlogic auto/forced OK (uart=1 `ttyAML0`, 59 C), ép pc_x86 → `WRONG_BACKEND`
+  (uart=0); laptop pc_x86 auto/forced OK (uart=32, 60 C), ép amlogic → `WRONG_BACKEND`;
+  bundle `c7697543..81cd` import trên laptop chọn x86_64, chạy native. Laptop harness dùng volume
+  `mc-demo-store` cho `/var/tmp` + `MC_IMG_BASE=/var/tmp/minicontainer` để image store và thư mục
+  build tạm cùng filesystem (tránh `EXDEV` khi build).
+- Không tag/release; chờ xác nhận.
+
+### Benchmark v2.1.0 trên box sạch (2026-12-03)
+
+- B1: 1000 lần `run --rootfs /opt/rootfs /bin/true` liên tiếp, một timer quanh vòng lặp:
+  **14.976 ms/lần** (tổng 14,977 s). B2 (mỗi mẫu bọc 2 lần `date`): N=1000,
+  min 48 / avg 62 / **p50 62** / p95 73 / p99 76 / max 84 ms.
+- B3: không có tiến trình minicontainer thường trú, RSS 0 KB.
+- B4: I/O throttle 5 MB @ 1 MB/s: 5.073 s.
+- B5: 100 vòng start/stop/remove: 1.055.516 us/vòng, **0 failed spawns**, **0 cgroup còn lại**.
+- B6: OCI bundle `OCI_OK`.
+
+Ghi chú phương pháp: B1 là số startup thực (không cộng overhead tạo process `date`); B2 là mẫu
+so sánh với bảng cũ N=20 (p50 64 ms) và có overhead 2 process `date` mỗi lần. Trước khi bench đã
+xoá 5 container STOPPED còn lại từ demo; không còn cgroup `minicontainer-*`.

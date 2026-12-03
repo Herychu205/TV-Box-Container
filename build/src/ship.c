@@ -11,20 +11,42 @@
 #include "common.h"
 #include "jsmn.h"
 
+static void store_key(const char *ref, char *out, size_t n) {
+ const char *p = strrchr(ref, '/');
+ p = p ? p + 1 : ref;
+ size_t o = 0;
+ for (; *p && o + 1 < n; p++) {
+  char c = *p;
+  if (c == ':' || c == '/' || c == '@') c = '-';
+  out[o++] = c;
+ }
+ out[o] = 0;
+}
+
 int do_export(const char *image, const char *out) {
-    if (!valid_name(image)) { fprintf(stderr, "invalid image name\n"); return 1; }
-    char dir[PATH_MAX];
-    fmt_path(dir, sizeof dir, "%s/images/%s", img_base(), image);
-    if (access(dir, F_OK) != 0) {
-        fprintf(stderr, "khong co image '%s'\n", image);
-        return 1;
-    }
+ if (!valid_name(image)) { fprintf(stderr, "invalid image name\n"); return 1; }
+ char key[BUF_SIZE_MEDIUM], dir[PATH_MAX];
+ store_key(image, key, sizeof key);
+ fmt_path(dir, sizeof dir, "%s/images/%s", img_base(), key);
+ if (access(dir, F_OK) != 0) {
+  fprintf(stderr, "khong co image '%s'\n", image);
+  return 1;
+ }
+ return export_image_dir(dir, image, out, NULL, 1);
+}
+
+/* Package the image dir `dir` into `out` (bundle.tar.gz + .sha256).
+ * label is what we print; name_override replaces meta name= (multi-arch
+ * variants share one name so import lands it as the same image). */
+int export_image_dir(const char *dir, const char *label, const char *out,
+                     const char *name_override, int sidecar) {
+
     char stage[] = "/var/tmp/mc-exp-XXXXXX";
     if (!mkdtemp(stage)) { fprintf(stderr, "minicontainer: export: mkdtemp: %s\n", strerror(errno)); return 1; }
 
     char img_tar[PATH_MAX];
     fmt_path(img_tar, sizeof img_tar, "%s/image.tar", stage);
-    char *const tav[] = { "/usr/bin/tar", "-cf", img_tar, "-C", dir,
+    char *const tav[] = { "/usr/bin/tar", "-cf", img_tar, "-C", (char *)dir,
                           "--numeric-owner", "--xattrs", "--xattrs-include=*", ".", NULL };
     if (run_wait(tav) != 0) {
         fprintf(stderr, "minicontainer: export: cannot archive image\n");
@@ -35,7 +57,11 @@ int do_export(const char *image, const char *out) {
 
     char hex[65] = "", buf[BUF_SIZE_XLARGE];
     char *const sh[] = { "/usr/bin/sha256sum", img_tar, NULL };
-    if (run_capture(sh, buf, sizeof buf) != 0) return 1;
+    if (run_capture(sh, buf, sizeof buf) != 0) {
+        char *const r0[] = { "/usr/bin/rm", "-rf", stage, NULL };
+        run_wait(r0);
+        return 1;
+    }
     memcpy(hex, buf, 64); hex[64] = 0;
     struct stat st;
     long long sz = (stat(img_tar, &st) == 0) ? (long long)st.st_size : 0;
@@ -52,7 +78,8 @@ int do_export(const char *image, const char *out) {
         }
         fclose(f);
     }
-    if (!name[0]) snprintf(name, sizeof name, "%s", image);
+    if (name_override && *name_override) snprintf(name, sizeof name, "%s", name_override);
+    else if (!name[0]) snprintf(name, sizeof name, "%s", label);
 
     char ts[BUF_SIZE_SMALL];
     time_t now = time(NULL);
@@ -74,7 +101,7 @@ int do_export(const char *image, const char *out) {
     if (rc != 0) { fprintf(stderr, "minicontainer: export: cannot write %s\n", out); return 1; }
 
     char sumf[PATH_MAX];
-    if (fmt_path(sumf, sizeof sumf, "%s.sha256", out) == 0) {
+    if (sidecar && fmt_path(sumf, sizeof sumf, "%s.sha256", out) == 0) {
         char sline[BUF_SIZE_LARGE], base[PATH_MAX];
         snprintf(base, sizeof base, "%s", out);
         const char *bn = strrchr(base, '/');
@@ -86,7 +113,8 @@ int do_export(const char *image, const char *out) {
             if (fmt_path(sline, sizeof sline, "%s  %s\n", bhex, bn) == 0) write_file(sumf, sline);
         }
     }
-    printf("export: %s -> %s (%.1f MB)\n", image, out, sz / 1048576.0);
+    long long bsz = (stat(out, &st) == 0) ? (long long)st.st_size : sz;
+    printf("export: %s -> %s (%.1f MB)\n", label, out, bsz / 1048576.0);
     printf("  import tren may dich: minicontainer import %s\n", out);
     return 0;
 }

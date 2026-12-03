@@ -37,7 +37,7 @@ declare -A NOTE=(
 VIỆC : Chuẩn bị binary minicontainer cho laptop
 GÕ   : $ ./build-local.sh
        $ ./minicontainer-linux-x86_64 --version
-THẤY : minicontainer 2.0.1-dev (x86_64, glibc, static)'
+THẤY : minicontainer 2.1.0 (x86_64, glibc, static)'
 [P2]='MÁY  : TV BOX (qua SSH)
 VIỆC : Dọn container/image cũ để demo bắt đầu sạch
 GÕ   : $ minicontainer ps
@@ -60,7 +60,7 @@ VIỆC : Cài binary và kiểm tra môi trường
 GÕ   : $ install -m755 /root/minicontainer-linux-aarch64 /usr/local/bin/minicontainer
        $ minicontainer --version
        $ minicontainer check
-THẤY : 2.0.1-dev (aarch64, musl, static) + 11 dòng ok'
+THẤY : 2.1.0 (aarch64, musl, static) + 11 dòng ok'
 [A3]='MÁY  : TV BOX
 VIỆC : Build app thời tiết cho arm64 rồi chạy
 GÕ   : $ minicontainer pull --platform=linux/arm64 python:3.12-alpine
@@ -69,12 +69,10 @@ GÕ   : $ minicontainer pull --platform=linux/arm64 python:3.12-alpine
        $ minicontainer logs weather-box
 THẤY : JSON thời tiết Hà Nội, ran_on.arch = aarch64'
 [A4]='MÁY  : TV BOX
-VIỆC : Build CÙNG app đó cho x86_64, rồi gộp 2 arch thành 1 bundle
-GÕ   : $ minicontainer pull --platform=linux/amd64 python:3.12-alpine
-       $ minicontainer build --no-cache --platform=linux/amd64 -t weather-x86:1 /root/demo-mc/app-box
-       $ minicontainer export --arch=x86_64 weather-arm-1 weather-x86-1 -o /root/demo-mc/weather-multi.tar.gz
-THẤY : 1 file chứa aarch64.tar + x86_64.tar + multiarch.json'
-[A5]='MÁY  : TV BOX -> Laptop (scp)
+VIỆC : Chỉ build bản arm64, rồi export tự tạo bản x86_64 từ delta app
+GÕ : $ minicontainer export --arch=x86_64 weather-arm-1 -o /root/demo-mc/weather-multi.tar.gz
+THẤY : 1 lệnh: tự tải base x86_64, ghép delta app, ra 1 file chứa aarch64.tar + x86_64.tar + multiarch.json'
+[A5]='MÁY : TV BOX -> Laptop (scp)
 VIỆC : Chỉ gửi 1 bundle duy nhất sang laptop
 GÕ   : $ scp root@<IP_BOX>:/root/demo-mc/weather-multi.tar.gz results/
 THẤY : sha256 trùng khớp với bên box'
@@ -87,7 +85,7 @@ THẤY : "chon bien the x86_64", chạy native, cùng nhiệt độ/độ ẩm'
 [B1]='MÁY  : Laptop
 VIỆC : Xác nhận binary x86_64 dùng đúng bản build từ source
 GÕ   : $ ./minicontainer-linux-x86_64 --version
-THẤY : 2.0.1-dev (x86_64, glibc, static)'
+THẤY : 2.1.0 (x86_64, glibc, static)'
 [B2]='MÁY  : Laptop (trong harness)
 VIỆC : Kiểm tra môi trường chạy container
 GÕ   : $ minicontainer check
@@ -250,12 +248,10 @@ sleep 12
 $MC logs weather-box
 '
 
-step A4 "box-build-x86-and-export" box_sh '
+step A4 "box-export-normalized-x86" box_sh '
 set -eu
 MC=/usr/local/bin/minicontainer
-$MC pull --platform=linux/amd64 python:3.12-alpine
-$MC build --no-cache --platform=linux/amd64 -t weather-x86:1 /root/demo-mc/app-box
-$MC export --arch=x86_64 weather-arm-1 weather-x86-1 -o /root/demo-mc/weather-multi.tar.gz
+$MC export --arch=x86_64 weather-arm-1 -o /root/demo-mc/weather-multi.tar.gz
 sha256sum /root/demo-mc/weather-multi.tar.gz
 ls -lh /root/demo-mc/weather-multi.tar.gz
 tar -tzf /root/demo-mc/weather-multi.tar.gz | grep -E "multiarch.json|aarch64.tar|x86_64.tar"

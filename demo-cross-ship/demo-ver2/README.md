@@ -1,7 +1,7 @@
 # Demo ver2 — flow làm việc bình thường: `pip install` y nguyên, hệ thống gánh phần còn lại
 
 Chạy: `../build-local.sh` (1 lần) rồi `BOX=<IP_BOX> SSHPASS_FILE=<file> bash demo-ver2.sh`
-Log thật: `results-normal/*.log` · lần chạy cuối 01:12:59 → 01:16:29 (≈ 3 phút 30 giây), binary `2.0.1-dev`.
+Log thật: `results-normal/*.log` · lần chạy cuối 2026-12-03 11:31:52 → 11:36:50 (≈ 5 phút), binary `2.1.0`.
 Mỗi bước in `MÁY / VIỆC / GÕ / THẤY` trước khi chạy lệnh thật. Output đã gọt gọn 23/11:
 mỗi bước chỉ 4 dòng mô tả + 1 dòng kết quả, build chỉ hiện dòng wheel + build, phản diện 1 dòng.
 
@@ -31,9 +31,8 @@ build trên box → wheel `aarch64`; build trên laptop → wheel `x86_64`.
 `app.py`: tạo ảnh PNG 64×64, resize 16×16, in mã băm PNG + `elf_e_machine` (62 = x86_64,
 183 = aarch64) + `cpu_ms` từ phép đếm số nguyên tố. Cùng ảnh → cùng băm `fed3f8e7…` ở mọi lần.
 
-> Lưu ý nhỏ: log có dòng `bridge DNS not configured` vì lúc `RUN`, build copy `resolv.conf`
-> của host (`127.0.0.53`) vào rootfs. App không gọi mạng lúc chạy nên không ảnh hưởng.
-> Nếu cần DNS runtime, thêm `COPY resolv.conf /etc/resolv.conf` **sau** dòng `RUN`.
+> Các lần `run` dùng `--net=isolated`: app chỉ tạo ảnh trong `/tmp`, không gọi mạng. Nếu cần
+> bridge, thêm `COPY resolv.conf /etc/resolv.conf` **sau** dòng `RUN` để preflight DNS có nameserver.
 
 ---
 
@@ -41,25 +40,25 @@ build trên box → wheel `aarch64`; build trên laptop → wheel `x86_64`.
 
 | Bước | Hành động | Kết quả |
 |---|---|---|
-| **P1** | `build-local.sh` → binary x86_64 từ source; `init --pip=Pillow` sinh Dockerfile; `diff` với Dockerfile demo | `2.0.1-dev (x86_64, glibc, static)`; `init` tạo 3 file; **diff rỗng** → Dockerfile demo đúng y output của `init` |
-| **P2** | Cài binary aarch64 vào box; đóng gói `app/` thành `app.tar.gz`, scp rồi giải nén trên box | `2.0.1-dev (aarch64, musl, static)`, 2 file, 116 B + 1478 B |
-| **A1** | Trên box: `pull arm64` → `build` → `run` | pip tự tải `pillow-13.0.0-…aarch64.whl`; `e_machine=183`, `cpu_ms=12.4` → ✅ |
-| **A2/A2b** | `export` bundle arm (**28 MB**, sha `a09ea2d6…55bd0`) → scp laptop | sha khớp |
-| **A3 (SAI)** | Laptop import bundle từ box, chạy | `e_machine=183` trên kernel laptop, `cpu_ms=3.7` (~7× chậm) → ❌ phải giả lập |
-| **A4 (ĐÚNG)** | Trên laptop: **cùng Dockerfile**, `pull amd64` → `build` → `run` | pip tự tải `…x86_64.whl`; `e_machine=62`, `cpu_ms=0.6` → ✅ |
-| **B1/B1b** | Laptop export bundle x86 (**28 MB**, sha `494eaed0…2c88`) → scp box | sha khớp |
+| **P1** | `build-local.sh` → binary x86_64 từ source; `init --pip=Pillow` sinh Dockerfile; `diff` với Dockerfile demo | `2.1.0 (x86_64, glibc, static)`; `init` tạo 3 file; **diff rỗng** → Dockerfile demo đúng y output của `init` |
+| **P2** | Cài binary aarch64 vào box; đóng gói `app/` thành `app.tar.gz`, scp rồi giải nén trên box | `2.1.0 (aarch64, musl, static)`, 2 file, 116 B + 1478 B |
+| **A1** | Trên box: `pull arm64` → `build` → `run` | pip tự tải `pillow-13.0.0-…aarch64.whl`; `e_machine=183`, `cpu_ms=12.1` → ✅ |
+| **A2/A2b** | `export` bundle arm (**27.4 MB**, sha `b9620b1e…c34c`) → scp laptop | sha khớp |
+| **A3 (SAI)** | Laptop import bundle từ box, chạy | `e_machine=183` trên kernel laptop, `cpu_ms=4.9` (~2,7× chậm hơn bản native x86) → ❌ phải giả lập |
+| **A4 (ĐÚNG)** | Trên laptop: **cùng Dockerfile**, `pull amd64` → `build` → `run` | pip tự tải `…x86_64.whl`; `e_machine=62`, `cpu_ms=1.8` → ✅ |
+| **B1/B1b** | Laptop export bundle x86 (**27.6 MB**, sha `c7febd22…4c64`) → scp box | sha khớp |
 | **B2 (SAI)** | Box import bundle từ laptop, chạy | `execvp: Exec format error` → ❌ |
-| **B3 (ĐÚNG)** | Trên box: **cùng Dockerfile**, build lại | pip tự tải wheel aarch64; `e_machine=183`, `cpu_ms=12.2` → ✅ |
+| **B3 (ĐÚNG)** | Trên box: **cùng Dockerfile**, build lại | pip tự tải wheel aarch64; `e_machine=183`, `cpu_ms=12.0` → ✅ |
 
 ### Bảng chốt
 
 | Máy | Cách có image | e_machine | cpu_ms | Kết quả |
 |---|---|---|---|---|
-| Box | build tại box | 183 | 12,4 | ✅ |
-| Laptop | ship ảnh box | 183 | 3,7 | ❌ giả lập |
-| Laptop | build tại laptop | 62 | 0,6 | ✅ |
+| Box | build tại box | 183 | 12,1 | ✅ |
+| Laptop | ship ảnh box | 183 | 4,9 | ❌ giả lập |
+| Laptop | build tại laptop | 62 | 1,8 | ✅ |
 | Box | ship ảnh laptop | — | — | ❌ `Exec format error` |
-| Box | build tại box (lần 2) | 183 | 12,2 | ✅ |
+| Box | build tại box (lần 2) | 183 | 12,0 | ✅ |
 
 Cả 5 lần: cùng `png_sha256_16 = fed3f8e7384ce294`, cùng `prime_count = 17984`.
 
@@ -69,8 +68,8 @@ Cả 5 lần: cùng `png_sha256_16 = fed3f8e7384ce294`, cùng `prime_count = 179
 
 > "Người dùng chỉ gõ một lệnh `init` để sinh dự án có `pip install`, rồi chạy `build` trên máy
 > mình định chạy. pip tự tải wheel của kiến trúc đó — không cần lệnh đặc biệt nào. Em thử mang ảnh
-> của máy khác sang: laptop thì chạy được nhưng bị giả lập, chậm gấp 6 lần; box thì lỗi
-> `Exec formaterror` luôn. Vậy hệ thống đã gánh phần còn lại: người dùng không phải biết mình đang dùng ARM hay x86."
+> của máy khác sang: laptop thì chạy được nhưng bị giả lập, chậm hơn ~2,7 lần; box thì lỗi
+> `Exec format error` luôn. Vậy hệ thống đã gánh phần còn lại: người dùng không phải biết mình đang dùng ARM hay x86."
 
 Bản thử nghiệm đầu (tải wheel tay bằng `pip download --platform`, rồi `COPY site-packages/`)
 đã bị **thay thế và xoá** — nó bắt người dùng học lệnh đặc biệt. Flow chính giờ chỉ cần

@@ -454,6 +454,38 @@ t "multi export: bundle co 2 bien the" sh -c "$MC build -t ma-native:1 $MA >/dev
 t "multi import: tu chon arch may nay" sh -c "$MC rmi ma-native-1 >/dev/null; $MC rmi ma-foreign-1 >/dev/null; $MC import $MA/multi.tgz >/dev/null && grep -qx 'arch=$HOSTARCH' $MC_IMG_BASE/images/ma-native-1/meta && $MC run --image=ma-native-1 /bin/sh -c 'echo multi-ok' | grep -qx multi-ok"
 $MC rmi ma-native-1 >/dev/null 2>&1; $MC rmi ma-foreign-1 >/dev/null 2>&1
 rm -rf $MA
+echo "=== P1.8c: normalize xuyen arch bang delta ==="
+NA=/tmp/mcnorm; rm -rf $NA; mkdir -p $NA
+load_as() {
+ local rf="$1" ar="$2" tag="$3" d="$4"
+ rm -rf "$d"; mkdir -p "$d/blobs/sha256"
+ tar -czf "$d/l.tgz" -C "$rf" --exclude=./dev/* .
+ local h; h=$(sha256sum "$d/l.tgz" | cut -d' ' -f1); cp "$d/l.tgz" "$d/blobs/sha256/$h"
+ printf '{"architecture":"%s","os":"linux","config":{"Cmd":["/bin/sh"],"Env":["PATH=/bin:/sbin"]}}' "$ar" > "$d/config.json"
+ local hc; hc=$(sha256sum "$d/config.json" | cut -d' ' -f1); cp "$d/config.json" "$d/blobs/sha256/$hc"
+ printf '[{"Config":"blobs/sha256/%s","RepoTags":["%s"],"Layers":["blobs/sha256/%s"]}]' "$hc" "$tag" "$h" > "$d/manifest.json"
+ tar -cf "$d.tar" -C "$d" .
+ "$MC" load "$d.tar" >/dev/null
+}
+t "export --arch=<host> giu bundle thuong" sh -c "$MC export --arch=$HOSTARCH busybox-local-1 -o $NA/same.tgz >/dev/null && mkdir -p $NA/same && tar -xzf $NA/same.tgz -C $NA/same && [ ! -e $NA/same/multiarch.json ]"
+$MC rmi normbase-1 >/dev/null 2>&1
+load_as "$BR" "$OTHERARCH" "normbase:1" "$NA/fbase"
+mkdir -p $NA/ctx/bin
+printf 'FROM normbase:1\nCOPY app.txt /app/app.txt\nCOPY bin/ /app/bin/\nCMD ["/bin/sh"]\n' > $NA/ctx/Dockerfile
+echo from-app > $NA/ctx/app.txt
+printf '#!/bin/sh\necho tool\n' > $NA/ctx/bin/tool; chmod 750 $NA/ctx/bin/tool
+t "build: ghi base + delta A cho COPY" sh -c "$MC build --no-cache -t normapp:1 $NA/ctx >/dev/null && grep -qx base=normbase:1 $MC_IMG_BASE/images/normapp-1/meta && grep -qx 'A app/app.txt' $MC_IMG_BASE/images/normapp-1/delta && grep -qx 'A app/bin/tool' $MC_IMG_BASE/images/normapp-1/delta && [ -x $MC_IMG_BASE/images/normapp-1/rootfs/app/bin/tool ]"
+$MC rmi normbase-1 >/dev/null 2>&1
+load_as "$BR" "$HOSTARCH" "normbase:1" "$NA/hbase"
+t "normalize: xuat 2 bien the + multiarch.json" sh -c "$MC export --arch=$HOSTARCH normapp:1 -o $NA/norm.tgz >/dev/null && tar -tzf $NA/norm.tgz | grep -q multiarch.json && tar -tzf $NA/norm.tgz | grep -q $HOSTARCH.tar && tar -tzf $NA/norm.tgz | grep -q $OTHERARCH.tar && tar -xOf $NA/norm.tgz ./multiarch.json | grep -q '\"arch\":\"$HOSTARCH\"'"
+t "normalize: bien the dich co app + base dung" sh -c "mkdir -p $NA/t $NA/t/img && tar -xzf $NA/norm.tgz -C $NA/t ./$HOSTARCH.tar && tar -xf $NA/t/$HOSTARCH.tar -C $NA/t/img && tar -xf $NA/t/img/image.tar -C $NA/t/img && grep -qx from-app $NA/t/img/rootfs/app/app.txt && [ -x $NA/t/img/rootfs/app/bin/tool ] && grep -qx arch=$HOSTARCH $NA/t/img/meta && grep -qx base=normbase:1 $NA/t/img/meta"
+t "normalize: import chon dung bien the va chay" sh -c "$MC rmi normapp-1 >/dev/null 2>&1; $MC import $NA/norm.tgz > $NA/imp.log && grep -q 'chon bien the $HOSTARCH' $NA/imp.log && grep -qx arch=$HOSTARCH $MC_IMG_BASE/images/normapp-1/meta && $MC run --image=normapp-1 /bin/sh -c 'cat /app/app.txt' | grep -qx from-app"
+t "normalize: thieu base loi dung cau" sh -c "! $MC export --arch=$OTHERARCH busybox-local-1 -o $NA/nobase.tgz > $NA/nobase.log 2>&1 && grep -qx 'export: can not normalize without base; add --base=REF' $NA/nobase.log"
+$MC rmi normbase-1 >/dev/null 2>&1
+load_as "$BR" "$OTHERARCH" "normbase:1" "$NA/bbase"
+t "normalize: --base cuu image khong delta" sh -c "$MC export --arch=$OTHERARCH --base=normbase:1 busybox-local-1 -o $NA/base.tgz > $NA/base.log 2>&1 && grep -q 'canh bao: image khong co delta' $NA/base.log && [ -s $NA/base.tgz ]"
+$MC rmi normbase-1 >/dev/null 2>&1
+rm -rf $NA
 echo "=== P2: pull tu registry + --platform ==="
 if curl -sS -m 10 -o /dev/null https://registry-1.docker.io/v2/ 2>/dev/null; then
   t "pull registry: alpine:3.19" sh -c "$MC pull alpine:3.19 >/dev/null && $MC images | grep -q '^alpine-3.19'"
@@ -481,9 +513,10 @@ t "build: cache hit khi rebuild" sh -c "$MC build -t btest:1 $BC 2>&1 | grep -q 
 t "build: --no-cache chay lai RUN" sh -c "! $MC build -t btest:1 --no-cache $BC 2>&1 | grep -q '\\[cache\\]'"
 # RUN rm phai xoa that: image build ra chi co 1 rootfs, khong co layer stack de whiteout
 BD=/tmp/mcbuilddel; rm -rf $BD; mkdir -p $BD
-printf 'FROM busybox-local:1\nRUN rm -f /bin/yes && echo secret > /etc/secret.txt\nRUN rm -f /etc/secret.txt\n' > $BD/Dockerfile
-t "build: RUN rm xoa file khoi image" sh -c "$MC build -t bdel:1 $BD >/dev/null && [ ! -e $MC_IMG_BASE/images/bdel-1/rootfs/bin/yes ]"
+printf 'FROM busybox-local:1\nRUN rm -f /etc/passwd && echo secret > /etc/secret.txt\nRUN rm -f /etc/secret.txt\n' > $BD/Dockerfile
+t "build: RUN rm xoa file khoi image" sh -c "$MC build -t bdel:1 $BD >/dev/null && [ ! -e $MC_IMG_BASE/images/bdel-1/rootfs/etc/passwd ]"
 t "build: file tao roi xoa trong RUN khong con" sh -c "[ ! -e $MC_IMG_BASE/images/bdel-1/rootfs/etc/secret.txt ]"
+t "build: delta ghi D khi RUN rm" sh -c "grep -qx 'D etc/passwd' $MC_IMG_BASE/images/bdel-1/delta && ! grep -q 'etc/secret.txt' $MC_IMG_BASE/images/bdel-1/delta"
 $MC rmi bdel-1 >/dev/null 2>&1
 rm -rf $BD
 $MC rmi btest-1 >/dev/null 2>&1

@@ -65,9 +65,7 @@ int state_relationship_valid(const char *cgdir, int pid) {
         size_t n = strlen(base);
         if (strncmp(actual, base, n) != 0 || actual[n] != '/') return 0;
     }
-    char proc[PATH_MAX];
-    snprintf(proc, sizeof proc, "/proc/%d", pid);
-    if (access(proc, F_OK) != 0) return 1; /* stopped state: no live relationship to check */
+    if (!pid_running(pid)) return 1; /* stopped/zombie: no live relationship to check */
     return cgroup_has_pid(cgdir, pid);
 }
 
@@ -134,8 +132,7 @@ int do_stats(const char *id, int json) {
         return 1;
     }
     int pid = atoi(buf);
-    snprintf(f, sizeof f, "/proc/%d/cmdline", pid);
-    int alive = (access(f, F_OK) == 0);
+    int alive = pid_running(pid);
     snprintf(f, sizeof f, "%s/cgdir", dir);
     if (read_small(f, cg, sizeof cg) == 0 && !state_relationship_valid(cg, pid)) {
         fprintf(stderr, "invalid persisted cgroup path\n");
@@ -476,8 +473,7 @@ int do_ps(int json) {
         snprintf(f, sizeof f, "%s/pid", dir);
         if (read_small(f, buf, sizeof buf) < 0) continue;
         int pid = atoi(buf);
-        snprintf(f, sizeof f, "/proc/%d/cmdline", pid);
-        const char *st = (access(f, F_OK) == 0) ? "RUNNING" : "STOPPED";
+        const char *st = pid_running(pid) ? "RUNNING" : "STOPPED";
         snprintf(f, sizeof f, "%s/cmd", dir);
         if (read_small(f, cmd, sizeof cmd) == 0 && strlen(cmd) > 40) {
             cmd[37] = '.'; cmd[38] = '.'; cmd[39] = '.'; cmd[40] = 0;

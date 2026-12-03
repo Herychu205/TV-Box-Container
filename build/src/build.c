@@ -31,6 +31,8 @@ struct bstate {
     int nentry;
     char base_key[32];
     char arch[BUF_SIZE_SMALL];          /* target arch of the image being built */
+	char base_ref[PATH_MAX]; /* ref nguoi dung ghi trong FROM */
+	struct mc_manifest *base_man; /* snapshot rootfs base truoc directive */
 };
 
 /* Read arch= out of an image's meta file. */
@@ -409,7 +411,14 @@ int do_build(int argc, char **argv) {
                 rc = 1;
                 break;
             }
-            fmt_path(b.base_key, sizeof b.base_key, "%s", name);
+            if (b.base_man) { mc_manifest_free(b.base_man); b.base_man = NULL; }
+	fmt_path(b.base_ref, sizeof b.base_ref, "%s", basev);
+	if (mc_manifest_build(b.rootfs, &b.base_man) < 0) {
+		fprintf(stderr, "minicontainer: build: cannot snapshot base rootfs\n");
+		rc = 1;
+		break;
+	}
+	fmt_path(b.base_key, sizeof b.base_key, "%s", name);
             have_base = 1;
             /* Without an explicit --platform the image inherits the base arch,
              * so building an aarch64 base on x86_64 stays aarch64. */
@@ -531,7 +540,8 @@ int do_build(int argc, char **argv) {
     if (rc != 0 || !have_base) {
         char *const rav[] = { "/usr/bin/rm", "-rf", work, NULL };
         run_wait(rav);
-        return rc ? rc : 1;
+		mc_manifest_free(b.base_man);
+	return rc ? rc : 1;
     }
 
     /* store the image */
@@ -547,7 +557,39 @@ int do_build(int argc, char **argv) {
     char *const rav[] = { "/usr/bin/rm", "-rf", dir, NULL };
     run_wait(rav);
     char *const mkd[] = { "/usr/bin/mkdir", "-p", dir, NULL };
-    if (run_wait(mkd) != 0 || rename(b.rootfs, rootfs) < 0) {
+    if (run_wait(mkd) != 0) {
+		fprintf(stderr, "minicontainer: build: cannot store image: %s\n", strerror(errno));
+		char *const rw[] = { "/usr/bin/rm", "-rf", work, NULL };
+		run_wait(rw);
+		mc_manifest_free(b.base_man);
+		return 1;
+	}
+	if (b.base_man) {
+		struct mc_manifest *fin = NULL;
+		if (mc_manifest_build(b.rootfs, &fin) < 0) {
+			fprintf(stderr, "minicontainer: build: cannot snapshot final rootfs\n");
+			char *const rd[] = { "/usr/bin/rm", "-rf", dir, NULL };
+			run_wait(rd);
+			char *const rw[] = { "/usr/bin/rm", "-rf", work, NULL };
+			run_wait(rw);
+			mc_manifest_free(b.base_man);
+			return 1;
+		}
+		char delta[PATH_MAX];
+		fmt_path(delta, sizeof delta, "%s/delta", dir);
+		int drc = mc_manifest_delta(b.base_man, fin, delta);
+		mc_manifest_free(fin);
+		if (drc != 0) {
+			fprintf(stderr, "minicontainer: build: cannot write delta\n");
+			char *const rd[] = { "/usr/bin/rm", "-rf", dir, NULL };
+			run_wait(rd);
+			char *const rw[] = { "/usr/bin/rm", "-rf", work, NULL };
+			run_wait(rw);
+			mc_manifest_free(b.base_man);
+			return 1;
+		}
+	}
+	if (rename(b.rootfs, rootfs) < 0) {
         fprintf(stderr, "minicontainer: build: cannot store image: %s\n", strerror(errno));
         char *const rw[] = { "/usr/bin/rm", "-rf", work, NULL };
         run_wait(rw);
@@ -589,10 +631,16 @@ int do_build(int argc, char **argv) {
     fmt_path(meta, sizeof meta, "%s/meta", dir);
     fmt_path(line2, sizeof line2, "name=%s\ntag=%s\narch=%s\nlayers=1\nbuilt=%ld\n",
              name, ref, b.arch, (long)time(NULL));
+	if (b.base_ref[0]) {
+		char bl[BUF_SIZE_SMALL];
+		fmt_path(bl, sizeof bl, "base=%s\n", b.base_ref);
+		strncat(line2, bl, sizeof(line2) - strlen(line2) - 1);
+	}
     write_file(meta, line2);
     printf("build: %s -> %s (%s)\n", ref, name, b.arch);
     printf("  run: minicontainer run --image=%s\n", name);
-    for (int i = 0; i < b.nenv; i++) free(b.env[i]);
+    mc_manifest_free(b.base_man); b.base_man = NULL;
+	for (int i = 0; i < b.nenv; i++) free(b.env[i]);
     free(b.env);
     return 0;
 }

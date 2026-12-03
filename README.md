@@ -6,7 +6,7 @@ A zero-daemon container runtime in C for small Linux devices — one static bina
 service, no containerd, no runc. It runs OCI/Docker images and rootfs tarballs on a 1.8 GB TV Box
 (Amlogic S905W, aarch64, cgroup v2 only) and on ordinary x86_64 Linux.
 
-**v2.0.0** · aarch64 musl binary **277 KB** · `0 MB` RAM when idle · MIT
+**v2.1.0** · aarch64 musl binary **~286 KB** · `0 MB` RAM when idle · MIT
 
 ## Why
 
@@ -66,6 +66,27 @@ sudo minicontainer pull base-mini --url=/srv/rootfs --dest=/opt/rootfs --sha256=
 sudo minicontainer run --rootfs=/opt/rootfs /bin/sh
 ```
 
+## Ship one image to another architecture
+
+Build only the native image on the small box. `export --arch` reads the image's `base=` and
+`delta` provenance, pulls the target base once, copies the app files, and packages both variants
+into one bundle. No qemu, no second build, no temporary image in the store.
+
+```bash
+# on the box (aarch64)
+sudo minicontainer export --arch=x86_64 weather-arm-1 -o weather-multi.tar.gz
+# -> aarch64.tar + x86_64.tar + multiarch.json
+
+# on the x86_64 laptop
+sudo minicontainer import weather-multi.tar.gz
+# import: bundle da kien truc - chon bien the x86_64 (may nay x86_64)
+sudo minicontainer run --image=weather-arm-1 python /app/weather.py
+```
+
+If the app delta contains a native ELF for the wrong architecture, export stops with
+`cannot normalize: /app/x chua ELF aarch64 (can x86_64)`. Images without provenance need an
+explicit `--base=REF`.
+
 ## What works
 
 | Area | Commands |
@@ -74,7 +95,7 @@ sudo minicontainer run --rootfs=/opt/rootfs /bin/sh
 | Isolation | PID/MNT/UTS/IPC/USER/NET namespaces, seccomp, `--read-only`, `--init`, `--rm` |
 | Resources | cgroup v2 `memory.max`/`memory.high`, `cpu.max`/`cpu.weight`, `pids.max`, `io.max`, disk watchdog, `--ulimit` |
 | Networking | `host`, `isolated`, `bridge` (veth + NAT), TCP/UDP publish, container names in `/etc/hosts` |
-| Images | `pull` from a registry or an OCI layout, `build` from a Dockerfile subset, `load`/`save`/`rmi`, `export`/`import` signed bundles |
+| Images | `pull` from a registry or an OCI layout, `build` from a Dockerfile subset, `load`/`save`/`rmi`, `export`/`import` signed bundles, cross-arch `export --arch` |
 | Filesystems | `-v host:container[:ro]`, `--mount bind|tmpfs|proc|devpts`, multiple OCI `mounts[]` |
 | Operations | A/B rootfs update with health gate and rollback, signed packages, zstd delta, Prometheus textfile metrics, journald events, hardware watchdog feeder |
 | Orchestration | `compose` (YAML subset, up to 16 services), `service create` systemd unit |
@@ -92,7 +113,7 @@ minicontainer run [--name=ID] [-d] [--rm] [--restart=no|on-failure|always] [--in
 minicontainer ps|stats|logs|inspect|stop|rm|start|restart|exec|cp ...
 minicontainer pull REF | pull --offline=DIR | images | load | save | rmi | gc
 minicontainer build -t NAME:tag [-f Dockerfile] [--no-cache] [--platform=linux/arm64] CONTEXT
-minicontainer export IMAGE -o BUNDLE | export [--arch=ARCH] IMAGE IMAGE... -o MULTI | import BUNDLE [--verify=KEY]
+minicontainer export IMAGE -o BUNDLE | export --arch=ARCH [--base=REF] IMAGE -o MULTI | import BUNDLE [--verify=KEY]
 minicontainer update apply PKG [--verify=KEY] [--health-cmd=CMD] [--link=PATH]
 minicontainer update status|rollback|current|diff|patch ...
 minicontainer compose [-f FILE] up|down|ps
@@ -135,12 +156,12 @@ A package is a tar (`.tar`, `.tar.gz`, `.tar.zst`) containing `rootfs/` and an o
 `manifest.json`:
 
 ```json
-{ "arch": "aarch64", "version": "2.0.1" }
+{ "arch": "aarch64", "version": "2.1.0" }
 ```
 
 ```bash
 # health is checked on the staged tree BEFORE the inactive slot is touched
-sudo minicontainer update apply /srv/rootfs-2.0.1.tar.gz \
+sudo minicontainer update apply /srv/rootfs-2.1.0.tar.gz \
   --verify=/etc/minicontainer/release.pub \
   --link=/opt/rootfs \
   --health-cmd='wget -qO- http://127.0.0.1:8080/health'
@@ -255,17 +276,21 @@ invoked back-to-back. Docker used `alpine:3.19`; minicontainer used the same Alp
 | Docker daemon RSS increase while container runs | +14.6 MB (14.988 KB) | +10.7 MB (10.912 KB) |
 | CPU for one minicontainer run (real / sys) | 0.038 / 0.017 s | 0.002 / 0.002 s |
 | CPU for one Docker run (real / user+sys) | 1.679 / 0.136 s | 0.560 / 0.000 s |
-| minicontainer binary / state on disk | 284.208 B / 227 MB | 1.205.776 B / 8 KB |
+| minicontainer binary / state on disk | 292.400 B / 227 MB | 1.205.696 B / 8 KB |
 | Docker images + containers on disk | 320.3 MB + 6.3 MB | 211.7 MB + 0 B |
 
 Zero-daemon is measured, not assumed: no `minicontainer` process exists between runs, while
-Docker keeps 120–250 MB resident. The 284 KB binary is the shipped musl artifact; the 1.2 MB
+Docker keeps 120–250 MB resident. The 292 KB binary is the shipped musl artifact; the 1.2 MB
 x86_64 build exists only for the laptop test harness.
 
 Caveats: on the box both runtimes run directly as root; on the laptop minicontainer runs inside a
 privileged `ubuntu:24.04` harness (no passwordless sudo) while Docker runs on the host. The box
 Docker daemon was already serving the user's Portainer/Samba containers, so its baseline includes
 those shims. These are cold-start latencies of a trivial container, not throughput benchmarks.
+Re-measured on the box with v2.1.0 (2026-12-03): 1000 sequential `run /bin/true` calls averaged
+**14.9 ms** each (single timer around the loop); the per-run timer variant used above gave
+**p50 62 ms / p95 73 ms**, because it spawns two `date` processes per sample. Idle RSS stayed 0 KB.
+Churn: 100 start/stop/remove cycles, **0 failed spawns**, 0 cgroups left after cleanup.
 Raw numbers and commands: [progress/VERIFICATION_LOG.md](progress/VERIFICATION_LOG.md).
 
 ## Security

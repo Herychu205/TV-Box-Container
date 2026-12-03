@@ -24,7 +24,7 @@
 #include <linux/seccomp.h>
 
 #define STACK_SIZE (1024 * 1024)
-#define MC_VERSION "2.0.1"
+#define MC_VERSION "2.1.0"
 
 /* Compile-time target arch/libc — used by `--version`, `check`, `sdk pack` and
  * the rootfs arch guard in run.c. Keep in sync with generate_seccomp.py. */
@@ -239,8 +239,20 @@ int img_install(const char *stage, const char *tag_override);
 int do_init(int argc, char **argv);
 int do_build(int argc, char **argv);
 int do_export(const char *image, const char *out);
+int export_image_dir(const char *dir, const char *label, const char *out,
+                     const char *name_override, int sidecar);
 int do_export_multi(int argc, char **argv);
 int do_import(const char *bundle, const char *key);
+
+/* delta.c — manifest rootfs + app delta A/M/D so voi base (v2.1 normalize). */
+struct mc_manifest;
+int mc_manifest_build(const char *rootfs, struct mc_manifest **out);
+void mc_manifest_free(struct mc_manifest *m);
+int mc_manifest_has(const struct mc_manifest *m, const char *path);
+int mc_manifest_delta(const struct mc_manifest *base, const struct mc_manifest *cur,
+                      const char *outpath);
+int mc_manifest_diff(const struct mc_manifest *base, const struct mc_manifest *cur,
+                     int (*cb)(char op, const char *path, void *ctx), void *ctx);
 int img_rootfs(const char *name, char *out, size_t n);
 int do_images(int json);
 int do_rmi(const char *name);

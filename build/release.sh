@@ -100,5 +100,5 @@ fi
 
 echo "=== Release tarball: ${TARBALL} ==="
 echo "Reproduce: cd build && make clean && make"
-echo "Flags: -static -Os -Wall -ffunction-sections -fdata-sections -Wl,--gc-sections"
+echo "Flags: -static -Os -Wall -ffunction-sections -fdata-sections -fno-unwind-tables -fno-asynchronous-unwind-tables -fno-ident -Wl,--gc-sections -Wl,--build-id=none"
 echo "Checksums: release/${STAGE}/SHA256SUMS.txt and ${TARBALL}.sha256"

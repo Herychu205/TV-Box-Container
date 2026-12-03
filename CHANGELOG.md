@@ -3,6 +3,36 @@
 All measured numbers refer to the environment recorded in
 [progress/VERIFICATION_LOG.md](progress/VERIFICATION_LOG.md). Hardware-only claims are marked.
 
+## 2.1.0 — 2026-12-03
+
+One image can be normalized to another CPU architecture at `export` time, without qemu and
+without building the other architecture on the small box.
+
+### Added
+
+- `minicontainer export [--arch=ARCH] [--base=REF]` normalizes an app image onto the target
+  architecture's base: it copies the target base rootfs, applies only the app delta, deletes
+  removed paths, and writes a bundle with native + target variants and `multiarch.json`.
+- Build provenance: `FROM` records `base=<ref>` in `images/<name>/meta`, and the build saves a
+  compact `images/<name>/delta` (`A`/`M`/`D` paths) instead of snapshotting the whole base rootfs.
+- A mandatory ELF guard reads the 20-byte ELF header (`e_machine` at offset 18) before export and
+  refuses to ship a native binary to a different architecture with a precise file/arch error.
+- Hand-loaded images with no `delta` use an exact local diff when the source base is present, or a
+  best-effort target-base diff; `--base=REF` is the explicit fallback for images with no provenance.
+- `demo-cross-ship/demo-v3` builds the same OCI image natively on the box and on the laptop, ships
+  one multi-arch bundle, and verifies six HAL cases (four forced backend cases plus two auto).
+
+### Fixed
+
+- Detached watchdog and persisted state no longer report a zombie PID as `RUNNING`; `ps` checks
+  `pid_running()` before the cgroup, and `rm` accepts torn-down zombie state.
+
+### Changed
+
+- Test matrix is **195 cases**; final measurements are in `progress/VERIFICATION_LOG.md`.
+- The aarch64 musl binary is **292,400 bytes** after the new code and size flags; still under the
+  300 KB CI gate.
+
 ## 2.0.0 — 2026-11-16
 
 The v2.0 scope from `PLAN_FINAL.md`: run Docker/OCI images unchanged on the box, still one static
