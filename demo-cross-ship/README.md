@@ -174,3 +174,34 @@ Cùng workload `/bin/true`, N=20 lần mỗi runtime, đo liên tiếp trên cù
 
 Bảng đầy đủ (p95, CPU time, disk state, điều kiện đo) nằm trong [README gốc](../README.md#performance-measured-22-nov-2026)
 và số liệu thô trong `progress/VERIFICATION_LOG.md`.
+
+---
+
+## 8. Ca khó khi ship xuyên kiến trúc (03/12/2026)
+
+`export --arch` **không dịch mã máy**: nó thay base image bằng base đúng arch rồi giữ nguyên app
+delta. Hệ quả cần nói rõ:
+
+- Ship được: script, file cấu hình/JSON, wheel `py3-none-any`, JAR thuần, static asset.
+- Không ship được: ELF/`.so`/`.node`, wheel `cp312-*`, binary Go/C/Rust của máy build. Phải build
+  native ở đích (như v2/ML) hoặc dùng wheel đúng arch.
+- `guard_native()` chỉ soi file **regular trong app delta**. Native nằm trong `.whl`/`.tar.gz`/`.jar`
+  chưa giải nén, hoặc được tải về lúc runtime, không bị phát hiện. Đây là biên giới có chủ ý.
+
+Các ca đã thử:
+
+| Ca | Kết quả |
+|---|---|
+| ML JSON (2 chiều) | PASS; box/laptop cùng accuracy/hash, `e_machine` 62↔183 |
+| `requests==2.32.3` trên `python:3.12-alpine` | Guard từ chối: wheel kéo theo `charset_normalizer/cd…so` ELF x86_64; đúng, không ship |
+| Pin `charset-normalizer==2.1.1` (wheel `py3-none-any`) | PASS: export aarch64 66.303.064 B sha `505a8dc1…1765d`; box import chọn aarch64, in `requests 2.32.3` / `example.com` |
+| `numpy==2.2.0` | Guard từ chối `numpy.libs/libgfortran…so`; không tạo bundle |
+| `RUN rm /etc/alpine-release` (app delta) | PASS: biến thể aarch64 không còn file |
+| `/bin/sh -> /bin/busybox` tuyệt đối, rootfs khác arch | **Bug đã sửa**: guard cũ đọc nhầm `/bin/busybox` của host nên bỏ qua; nay chroot-con đọc trong rootfs, trả `rootfs la … may nay la …`; regression test nằm trong P0 |
+
+Bài học vận hành: harness laptop có thể có binfmt/qemu làm ca sai arch "chạy được"; phải kiểm trên
+box (không qemu) mới là bằng chứng. `--emulate` chỉ để debug, không dùng production.
+
+Còn hở: fallback khi **không có base nguồn** (image `load` tay, export với `--base`) bỏ qua entry
+`D` vì không phân biệt được file app xoá với file base đích mới có. Đừng dựa vào fallback cho image
+có xoá file; giữ base nguồn hoặc build lại. Đây là việc nên siết tiếp (từ chối fallback nếu có `D`).

@@ -33,6 +33,40 @@ static int pid_alive(pid_t pid) {
     return e && e[1] == ' ' && e[2] && e[2] != 'Z';
 }
 
+/* Doc arch cua /bin/sh *ben trong* rootfs. Khong dung thang duong dan host:
+ * nhieu image co /bin/sh -> /bin/busybox (symlink tuyet doi); doc tu host se
+ * doc nham binary cua host va bo qua guard. chroot trong child chi de resolve
+ * symlink dung pham vi rootfs, khong anh huong supervisor. */
+static int rootfs_elf_arch(const char *rootfs, const char *path,
+                           char *out, size_t n) {
+    int fds[2];
+    if (pipe(fds) < 0) return -1;
+    pid_t p = fork();
+    if (p < 0) { close(fds[0]); close(fds[1]); return -1; }
+    if (p == 0) {
+        close(fds[0]);
+        if (chroot(rootfs) < 0 || chdir("/") < 0) _exit(2);
+        char a[BUF_SIZE_SMALL];
+        if (elf_arch(path, a, sizeof a) == 0) {
+            size_t l = strlen(a) + 1;
+            if (write(fds[1], a, l) != (ssize_t)l) _exit(3);
+        }
+        _exit(0);
+    }
+    close(fds[1]);
+    char buf[BUF_SIZE_SMALL];
+    ssize_t got = read(fds[0], buf, sizeof buf - 1);
+    close(fds[0]);
+    int st = 0;
+    while (waitpid(p, &st, 0) < 0) {
+        if (errno != EINTR) return -1;
+    }
+    if (got <= 0 || !WIFEXITED(st) || WEXITSTATUS(st) != 0) return -1;
+    buf[got] = 0;
+    snprintf(out, n, "%s", buf);
+    return 0;
+}
+
 static volatile pid_t g_child_pid = -1;
 static volatile sig_atomic_t g_stop_sig;
 
@@ -242,9 +276,8 @@ int do_run(struct cfg *c) {
      * qemu-<arch>-static on the host; seccomp drops to the deny-list). */
     if (c->rootfs) {
         char rarch[BUF_SIZE_SMALL];
-        char shp[PATH_MAX + BUF_SIZE_SMALL];
-        snprintf(shp, sizeof shp, "%s/bin/sh", c->rootfs);
-        if (elf_arch(shp, rarch, sizeof rarch) == 0 && strcmp(rarch, MC_ARCH) != 0) {
+        if (rootfs_elf_arch(c->rootfs, "/bin/sh", rarch, sizeof rarch) == 0 &&
+            strcmp(rarch, MC_ARCH) != 0) {
             if (!c->emulate) {
                 fprintf(stderr, "minicontainer: rootfs la %s, may nay la %s\n", rarch, MC_ARCH);
                 fprintf(stderr, "  -> dung ban <app>-%s-rootfs.tar.gz, hoac: build --platform=linux-%s\n",

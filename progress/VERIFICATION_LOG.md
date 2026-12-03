@@ -1570,3 +1570,29 @@ Chạy lại toàn bộ sau khi thêm demo ML, dùng đúng binary 2.1.0 đã bu
   `stop` → STOPPED → `rm`; `images` hiện `mlrev-app-1 x86_64`.
 - Cả hai chiều đều không dùng qemu trên máy đích. Log: `demo-ml/results-ml/R1..R4-*.log`.
 - Không tag/release; chờ xác nhận.
+
+### Hard-ship audit: guard arch + symlink tuyệt đối (2026-12-03 12:45–12:56)
+
+- **Bug tìm thấy**: guard cũ đọc `<rootfs>/bin/sh` bằng đường dẫn host. Với image Alpine,
+  `/bin/sh -> /bin/busybox` là symlink tuyệt đối, nên `elf_arch()` đọc nhầm `/bin/busybox` của
+  host và coi rootfs ngoại arch là native. Đã tái hiện: image ARM `hard-crossrun-1` chạy trên
+  laptop x86 mà không cần `--emulate` (nhờ binfmt/qemu của harness).
+- **Fix** (`build/src/run.c`): thêm `rootfs_elf_arch()` — fork một child, `chroot(rootfs)` rồi mới
+  đọc `/bin/sh`; symlink tuyệt đối được resolve trong rootfs, không đọc host. Guard trả
+  `rootfs la aarch64, may nay la x86_64` + gợi ý `--emulate` như cũ.
+- **Regression test** (giữ nguyên 195 case, thêm nhánh vào test P0): tạo `/bin/sh -> /bin/busybox`
+  tuyệt đối với busybox giả ELF ngoại arch; assert bị từ chối. Trên box:
+  `PASS: arch guard: rootfs khac arch bi tu choi (ke ca /bin/sh symlink)`.
+- **Box full suite sau fix**: **194 PASS / 0 FAIL / 1 SKIP / 195**; P0 guard PASS; p50 T7 **64 ms**.
+- **Ca native thật**: `numpy==2.2.0` trong app delta → guard từ chối
+  `numpy.libs/libgfortran-…so chua ELF x86_64 (can aarch64)`, không tạo bundle.
+- **Ca tưởng pure Python**: `requests==2.32.3` kéo wheel `charset_normalizer` có
+  `cd.cpython-312-x86_64-linux-musl.so` → guard từ chối đúng. Pin `charset-normalizer==2.1.1`
+  (wheel `py3-none-any`) thì export aarch64 thành công: bundle 66.303.064 B sha256
+  `505a8dc1f899c1003eedaaaa45b366bbe8b205769065afd95fc1e70f9001765d`; box import chọn
+  `aarch64`, chạy in `requests 2.32.3` / `example.com`.
+- **Xoá file trong app delta**: `RUN rm /etc/alpine-release` → biến thể aarch64 không còn file
+  (đường exact delta). Fallback khi thiếu base nguồn vẫn bỏ qua `D`; đã ghi thành giới hạn cần
+  siết trong `demo-cross-ship/README.md` §8, chưa sửa trong phiên này.
+- Không tag/release; chờ xác nhận.
+

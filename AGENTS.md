@@ -95,6 +95,9 @@ ssh root@<IP_BOX> 'cd /root && bash test.sh'          # 194 PASS / 0 FAIL / 1 SK
 - `sdk pack` kiểm tra symlink **lexically** (không `realpath`): target tuyệt đối luôn hợp lệ, target
   tương đối chỉ bị từ chối khi đi lên quá gốc rootfs. Đừng đổi sang "chặn mọi `..`" — sẽ chặn cả
   `usr/bin/x -> ../../bin/y` của Buildroot/Alpine.
+- Guard arch phải resolve `/bin/sh` **trong rootfs** (`rootfs_elf_arch()` trong `run.c`): image
+  Alpine có `/bin/sh -> /bin/busybox` tuyệt đối; đọc thẳng `<rootfs>/bin/sh` từ host sẽ đọc nhầm
+  binary host và bỏ qua guard. Test P0 đã có nhánh symlink tuyệt đối.
 - `-p HOST:CONTAINER` cần **3 thứ**, thiếu một là host tự `curl 127.0.0.1:HOST` timeout:
   DNAT ở `PREROUTING` (client ngoài), DNAT ở `OUTPUT` (client là chính host), và
   `net.ipv4.conf.mcbr0.route_localnet=1` (chỉ trên `mcbr0`, không đụng `all`) + MASQUERADE cho

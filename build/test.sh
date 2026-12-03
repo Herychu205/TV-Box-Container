@@ -341,7 +341,7 @@ printf '\177ELF' > $P0D/foreign/bin/sh
 dd if=/dev/zero bs=1 count=14 >> $P0D/foreign/bin/sh 2>/dev/null
 if [ "$ARCH" = aarch64 ]; then printf '\076\000' >> $P0D/foreign/bin/sh   # x86_64
 else printf '\267\000' >> $P0D/foreign/bin/sh; fi                          # aarch64
-t "arch guard: rootfs khac arch bi tu choi" sh -c "! $MC run --rootfs $P0D/foreign /bin/sh -c true >/dev/null 2>&1"
+t "arch guard: rootfs khac arch bi tu choi (ke ca /bin/sh symlink)" sh -c "! $MC run --rootfs $P0D/foreign /bin/sh -c true >/dev/null 2>&1 && mkdir -p $P0D/sym/bin && cp $P0D/foreign/bin/sh $P0D/sym/bin/busybox && ln -s /bin/busybox $P0D/sym/bin/sh && ! $MC run --rootfs $P0D/sym /bin/sh -c true >/dev/null 2>&1"
 t "arch guard: thong bao ro arch 2 ben" sh -c "$MC run --rootfs $P0D/foreign /bin/sh -c true 2>&1 | grep -q 'rootfs la .* may nay la'"
 rm -rf $P0D
 echo "=== P0.2: logs json-file ==="
