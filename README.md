@@ -256,7 +256,7 @@ in [progress/VERIFICATION_LOG.md](progress/VERIFICATION_LOG.md) and [PLAN_FINAL.
 | [TASK.md](TASK.md) | work split, definition of done, handoff |
 | [progress/](progress/) | phase logs, changelog, verification evidence |
 | [recipes/](recipes/) | nginx, Node, Python, Mosquitto and a two-service gateway |
-| [demo-cross-ship/](demo-cross-ship/) | 4 runnable demos (v1 two-way ship, v2 pip wheels per arch, v3 hardware HAL, ML decision tree trained on laptop and run natively on the box) with logs |
+| [demo-cross-ship/](demo-cross-ship/) | 4 runnable demos (v1 two-way ship, v2 pip wheels per arch, v3 hardware HAL, ML decision tree in both directions: laptop→box and box→laptop, native on each) with logs |
 | [PLAN_NOV22.md](PLAN_NOV22.md) | plan: promote source packaging into a real `minicontainer pack/unpack` feature |
 
 ## Performance (measured 22 Nov 2026)

@@ -5,7 +5,7 @@
 | **v1** (folder này) | Ship **1 bundle đa kiến trúc**: weather.py (Open-Meteo) box→laptop, repoinfo.py (GitHub API) laptop→box; runtime tự chọn biến thể x86_64/aarch64; phản diện: bundle chỉ x86 trên box → `Exec format error` | `bash demo-cross-ship.sh` | `results/` |
 | **v2** (`demo-ver2/`) | `pip install` bình thường: pip tự chọn wheel theo CPU. Gửi nhầm → laptop giả lập chậm ~6×, box `Exec format error`; build tại chỗ → chạy | `bash demo-ver2/demo-ver2.sh` | `demo-ver2/results-normal/` |
 | **v3** (`demo-v3/`) | HAL dịch phần cứng: cùng 1 Python, tự chọn backend `amlogic` (`ttyAML0`) / `pc_x86` (`ttyS*`); ép sai → `WRONG_BACKEND`. Box và laptop cùng build OCI native từ `python:3.12-alpine` | `bash demo-v3/demo-v3.sh` | `demo-v3/results-v3/` |
-| **ML** (`demo-ml/`) | Train decision tree (scikit-learn) trong minicontainer trên laptop → model JSON thuần → image suy luận không native wheel → `export --arch=aarch64` → box chạy native, cùng accuracy/hash; laptop `e_machine=62`, box `e_machine=183` | `bash demo-ml/demo-ml.sh` | `demo-ml/results-ml/` |
+| **ML** (`demo-ml/`) | Decision tree **hai chiều**: train trên laptop → export aarch64 → box chạy native; train trên box → export x86_64 → laptop chạy native. Model JSON thuần, image suy luận không native wheel; cùng accuracy/model/predictions hash, `e_machine` 62 ↔ 183 | `bash demo-ml/demo-ml.sh`<br>`bash demo-ml/demo-ml-reverse.sh` | `demo-ml/results-ml/` |
 
 Chạy demo nào cũng cần:
 ```bash

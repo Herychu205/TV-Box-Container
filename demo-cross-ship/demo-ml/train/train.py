@@ -6,11 +6,15 @@ pickle: the inference image needs only the Python standard library, so the same
 image works on x86_64 and aarch64.
 """
 import json
+import os
 
 from sklearn.datasets import load_iris
 from sklearn.metrics import accuracy_score
 from sklearn.model_selection import train_test_split
 from sklearn.tree import DecisionTreeClassifier
+
+SEED = int(os.environ.get("MC_ML_SEED", "42"))
+MAX_DEPTH = int(os.environ.get("MC_ML_MAX_DEPTH", "3"))
 
 iris = load_iris()
 X, y = iris.data, iris.target
@@ -18,7 +22,7 @@ X_train, X_test, y_train, y_test = train_test_split(
     X, y, test_size=0.30, random_state=42, stratify=y
 )
 
-clf = DecisionTreeClassifier(max_depth=3, random_state=42)
+clf = DecisionTreeClassifier(max_depth=MAX_DEPTH, random_state=SEED)
 clf.fit(X_train, y_train)
 train_acc = float(accuracy_score(y_train, clf.predict(X_train)))
 test_acc = float(accuracy_score(y_test, clf.predict(X_test)))
@@ -43,8 +47,8 @@ model = {
     "dataset": "iris",
     "feature_names": [str(v) for v in iris.feature_names],
     "class_names": [str(v) for v in iris.target_names],
-    "max_depth": 3,
-    "random_state": 42,
+    "max_depth": MAX_DEPTH,
+    "random_state": SEED,
     "n_train": int(len(y_train)),
     "n_test": int(len(y_test)),
     "train_accuracy": round(train_acc, 6),
@@ -74,7 +78,7 @@ print(
             "n_train": model["n_train"],
             "n_test": model["n_test"],
             "tree_nodes": int(clf.tree_.node_count),
-            "depth": 3,
+            "depth": MAX_DEPTH,
             "train_accuracy": model["train_accuracy"],
             "test_accuracy": model["test_accuracy"],
             "status": "TRAINED",

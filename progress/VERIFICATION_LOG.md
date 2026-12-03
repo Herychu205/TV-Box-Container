@@ -1536,10 +1536,12 @@ Chạy lại toàn bộ sau khi thêm demo ML, dùng đúng binary 2.1.0 đã bu
   Image suy luận `python:3.12-alpine` chỉ có `app.py` + `model.json` + `test.json` (không
   numpy/sklearn), chạy laptop: accuracy 0.977778, `elf_e_machine=62`, predictions sha
   `595f382600e519777e9e676c4495176bf9ab1f56901fd652a15d7a77a18384f1`.
-  `export --arch=aarch64` ra bundle 52 MB sha256 `2fd3e572fecc6e1fbf22da36e4be4f492d9ec82a66a6f8c38eeef09ca03d74cc`;
+  `export --arch=aarch64` ra bundle 53.564.318 B sha256 `a377f78174c4b88f7df64ff51a5171ceae015168ee2e1282cd5f41db7ed2e4f7`;
   box import tự chọn `aarch64`, chạy `elf_e_machine=183`, cùng accuracy/model sha/predictions sha.
   Các lệnh cơ bản cũng kiểm trong demo: `run -d` → `ps` RUNNING → `logs` OK → `stop` →
-  STOPPED → `rm`; `images`, `export`, `import` đều chạy.
+  STOPPED → `rm`; `images`, `export`, `import` đều chạy. Sau khi thêm tham số seed/depth cho
+  chiều ngược, chạy lại chiều xuôi: model sha vẫn `9a6c622e..b004e2`, bundle mới `a377f781..ed2e4f7`
+  (tar timestamp đổi, nội dung model không đổi).
 - **v1** rerun: weather bundle `8acbf81e..fb5e` (53.217.475 B) import laptop chọn x86_64,
   chạy native (26.4 C / 79 %); repoinfo bundle `25c22ad0..95eb` (53.566.968 B) import box chọn
   aarch64; bundle chỉ x86 `184dcd02..e49e` (17.7 MB) đúng `Exec format error`.
@@ -1550,4 +1552,21 @@ Chạy lại toàn bộ sau khi thêm demo ML, dùng đúng binary 2.1.0 đã bu
 - **v3** rerun: box auto amlogic OK (UART=1 `ttyAML0`, 58 C), ép pc_x86 → `WRONG_BACKEND`, ép
   amlogic OK (60 C); laptop auto pc_x86 OK (UART=32, 66 C), ép amlogic → `WRONG_BACKEND`, ép
   pc_x86 OK (70 C); bundle `d2053640..0640` import laptop chọn x86_64, chạy native.
+
+### Chiều ngược: TV Box train → laptop chạy native (2026-12-03 12:35)
+
+- Trên TV Box (aarch64, 1.8 GB RAM, còn 1.5 GB available, 5.6 GB disk): build image
+  `python:3.12-slim` + `scikit-learn==1.5.2` với wheel ARM thật (numpy 2.5.5, scipy 1.18.1),
+  train **ngay trong minicontainer** với seed 2026 / depth 4:
+  **105 train / 45 test, 13 node, train accuracy 0.990476, test accuracy 0.977778**.
+- Model JSON 737 B, sha256 `f9b146e3866438cabc2317eef5e5dd3da0581cd8591dfaef728532be12f7fe05`
+  (khác model chiều xuôi để chứng minh artifact được train trên box, không dùng lại file cũ).
+- Box chạy image suy luận Alpine: accuracy **0.977778**, `elf_e_machine=183`, predictions sha
+  `595f382600e519777e9e676c4495176bf9ab1f56901fd652a15d7a77a18384f1`, 6.59 µs/sample.
+- Box `export --arch=x86_64` ra bundle 53.219.749 B sha256
+  `c9d499d38a52910ffee5fc511286e39dd5657adb99ef2ebe6b3826803cf6f1b8`; laptop import tự chọn
+  `x86_64`, chạy native `elf_e_machine=62`, cùng accuracy/model sha/predictions sha, 0.39 µs/sample.
+- Lệnh cơ bản trên laptop với image nhận từ box: `run -d` → `ps` RUNNING → `logs` OK →
+  `stop` → STOPPED → `rm`; `images` hiện `mlrev-app-1 x86_64`.
+- Cả hai chiều đều không dùng qemu trên máy đích. Log: `demo-ml/results-ml/R1..R4-*.log`.
 - Không tag/release; chờ xác nhận.
