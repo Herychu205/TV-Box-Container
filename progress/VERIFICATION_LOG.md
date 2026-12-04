@@ -1649,4 +1649,6 @@ Chạy lại toàn bộ sau khi thêm demo ML, dùng đúng binary 2.1.0 đã bu
 - CI 4 arch musl: x86_64 **265.600 B**, aarch64 **289.952 B**, armv7l **288.932 B**,
   riscv64 **277.616 B**, tất cả dưới gate 300 KB. Local Ubuntu 22.04/24.04 lần lượt
   189/0/7 và 190/0/6 trên 196 case.
+- Asset `minicontainer-linux-aarch64` tải từ release: `SHA256SUMS.txt` OK; chạy trên box
+  `--version` → `2.1.0 (aarch64, musl, static)`, `wizard --help` OK, `run --rootfs /opt/rootfs /bin/true` rc=0.
 - Chưa soak 24 h sau release; đó là việc còn lại.
