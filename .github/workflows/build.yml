@@ -80,6 +80,7 @@ jobs:
       - name: Chay test.sh tren TV Box (full matrix)
         run: |
           export PATH=/usr/local/bin:$PATH
+          export MC=/usr/local/bin/minicontainer
           command -v minicontainer || { echo "cai minicontainer vao /usr/local/bin tren runner truoc"; exit 1; }
           minicontainer --version
           bash build/test.sh
