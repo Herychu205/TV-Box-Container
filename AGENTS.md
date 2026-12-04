@@ -2,10 +2,10 @@
 
 > Đọc file này trước khi làm bất cứ gì. Đây là dự án container runtime zero-daemon bằng C cho
 > TV Box Amlogic S905W (aarch64, 1.8 GB RAM, Ubuntu 26.04, kernel `6.18.38-meson64`).
-> Trạng thái: **v2.1.0** (chưa tag) · `test.sh` **195 case**: box S905W **194 PASS / 0 FAIL / 1 SKIP**,
-> Ubuntu 24.04 host **185 PASS / 0 FAIL / 10 SKIP** (đo 2026-12-03) · gate P6.4 **10/10** ·
-> binary musl **292.400 B** (aarch64 Buildroot) / 1.205.696 B (x86_64 glibc harness), cả hai < 300 KB ·
-> p50 **~61 ms** trên box · `/dev/watchdog` reset thật đã kiểm · journald thật · 4 arch build < 300 KB ·
+> Trạng thái: **v2.1.0** (chưa tag) · `test.sh` **196 case**: box S905W **195 PASS / 0 FAIL / 1 SKIP**,
+> Ubuntu 24.04 host **186 PASS / 0 FAIL / 10 SKIP** (đo 2026-12-05) · gate P6.4 **10/10** ·
+> binary musl **296.736 B** (aarch64 Buildroot) / 1.209.760 B (x86_64 glibc harness), cả hai < 300 KB ·
+> p50 **~59 ms** trên box · `/dev/watchdog` reset thật đã kiểm · journald thật · 4 arch build < 300 KB ·
 > ship container 2 chiều laptop↔box đã chạy thật · demo ML decision tree hai chiều đã chạy thật: train trên laptop → box native aarch64 (e_machine=183), train trên box → laptop native x86_64 (e_machine=62) · **việc còn lại: tag/release v2.1.0 sau xác nhận, soak 24 h**.
 
 ## 1. Thứ tự đọc (khoảng 25 phút)
@@ -24,12 +24,12 @@
 ## 2. Cây làm việc
 
 ```
-build/src/*.c        30 module (main, cli, common, ns, namespace_setup, run, exec,
+build/src/*.c        32 module (main, cli, common, ns, namespace_setup, run, exec,
                      bridge, cgroup_v2, disk, seccomp, oci, state, systemd, pull, sdk,
-                     log, preflight, update, img, layer, json, build, ship, delta, multiarch) — ~7.000 dòng
+                     log, preflight, update, img, layer, json, build, ship, delta, multiarch, wizard) — ~7.500 dòng
                      (+ 5 file seccomp_strict_*.c sinh tự động, 638 dòng mỗi file)
 build/Makefile       make / make tools / make deploy BOX=… SSHPASS_FILE=… / make clean
-build/test.sh        195 case, phải xanh trước mọi PR (cần box + root)
+build/test.sh        196 case, phải xanh trước mọi PR (cần box + root)
 build/local-test.sh  chạy test.sh trên host Linux thường (cần root + /bin/busybox)
 build/smoke-sdk.sh   11 check sdk init/pack, không cần root/box — chạy cả trên CI
 build/soak.sh        ITER=… (24 h ≈ ITER=117000), kiểm rò cgroup/mount/state
@@ -62,7 +62,7 @@ make deploy BOX=<IP_BOX> SSHPASS_FILE=<file>
 scp bomb breakout root@<IP_BOX>:/opt/rootfs/          # test.sh cần $BR/bomb, $BR/breakout
 scp test.sh soak.sh root@<IP_BOX>:/root/
 
-ssh root@<IP_BOX> 'cd /root && bash test.sh'          # 194 PASS / 0 FAIL / 1 SKIP
+ssh root@<IP_BOX> 'cd /root && bash test.sh'          # 195 PASS / 0 FAIL / 1 SKIP
 ```
 
 - Không có quyền truy cập box? Vẫn build được và chạy `test.sh` một phần bằng QEMU cho các lệnh
@@ -117,7 +117,7 @@ ssh root@<IP_BOX> 'cd /root && bash test.sh'          # 194 PASS / 0 FAIL / 1 SK
 
 1. Soak 24 h: `ITER=117000 bash build/soak.sh` trên box, ghi kết quả vào `progress/VERIFICATION_LOG.md`.
    Đây là việc **duy nhất** còn lại của v2.0.
-2. `bash test.sh` trên box đã chạy 2026-12-03: **194 PASS / 0 FAIL / 1 SKIP / 195** (SKIP là
+2. `bash test.sh` trên box đã chạy 2026-12-05: **195 PASS / 0 FAIL / 1 SKIP / 196** (SKIP là
    `P3.8 --emulate`). Còn lại: Ctrl-C 20 lần liền để kiểm đường dọn dẹp.
    **Không chạy test.sh đồng thời với soak.sh** (assertion cleanup là toàn cục, sẽ FAIL oan).
 3. **v2.0.0 đã tag + release published** (2026-11-17, 8 asset): hardware-only đã verify

@@ -35,6 +35,14 @@ int main(int argc, char **argv) {
         print_usage(argv[0]);
         return 0;
     }
+    if (argc >= 2 && strcmp(argv[1], "help") == 0) {
+        if (argc >= 3 && strcmp(argv[2], "run") == 0) print_run_help(argv[0]);
+        else if (argc >= 3 && strcmp(argv[2], "wizard") == 0) print_wizard_help(argv[0]);
+        else print_usage(argv[0]);
+        return 0;
+    }
+    if (argc >= 2 && strcmp(argv[1], "wizard") == 0)
+        return do_wizard(argc, argv);
     if (argc >= 2 && strcmp(argv[1], "check") == 0) {
         int json = 0;
         for (int i = 2; i < argc; i++) {
@@ -208,6 +216,15 @@ int main(int argc, char **argv) {
         return do_pull(argc, argv);
     if (argc >= 2 && strcmp(argv[1], "pull") == 0) {
         fprintf(stderr, "Usage: %s pull <profile> [--url=BASE] [--dest=DIR] [--sha256=SUM] [--force]\n", argv[0]);
+        return 1;
+    }
+    if (argc == 1) {
+        if (isatty(STDIN_FILENO)) return do_wizard(argc, argv);
+        print_usage(argv[0]);
+        return 1;
+    }
+    if (argc == 2 && strcmp(argv[1], "run") == 0) {
+        print_run_help(argv[0]);
         return 1;
     }
     struct cfg c = { .ram = -1, .cpu = -1, .pids = 64, .io = -1, .max_disk = -1, .detach = 0, .name = NULL,

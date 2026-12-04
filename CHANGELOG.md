@@ -3,6 +3,22 @@
 All measured numbers refer to the environment recorded in
 [progress/VERIFICATION_LOG.md](progress/VERIFICATION_LOG.md). Hardware-only claims are marked.
 
+## Unreleased — guided wizard
+
+### Added
+
+- `minicontainer wizard`: menu 7 bước (image, tên, RAM, CPU, mạng, volume, lệnh) với giá trị
+  mặc định; tự pull image còn thiếu, in lệnh `run` tương đương và chạy ngay nếu xác nhận.
+  Gõ `minicontainer` trên TTY cũng mở wizard.
+- `minicontainer help [command]`, `help run`, `help wizard`; `run --help` in ví dụ ngắn thay vì
+  toàn bộ usage.
+
+### Changed
+
+- `minicontainer run` không tham số in hướng dẫn `run` thay vì rơi vào lỗi rootfs.
+- Makefile dùng `-flto=auto`; binary aarch64 musl còn **296.736 B**, vẫn dưới gate 300.000 B.
+- Test matrix thêm case `P0 help/wizard --help` (196 case).
+
 ## 2.1.0 — 2026-12-03
 
 One image can be normalized to another CPU architecture at `export` time, without qemu and

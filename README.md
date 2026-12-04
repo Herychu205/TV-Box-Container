@@ -30,17 +30,20 @@ curl -fsSL https://github.com/NAMKHANH145/TV-Box-Container/releases/latest/downl
 # 2. check the kernel and permissions
 sudo minicontainer check
 
-# 3. run a container from an image
+# 3. khong nho flag? wizard hoi tung buoc, co gia tri mac dinh
+sudo minicontainer wizard
+
+# 4. run a container from an image
 sudo minicontainer pull alpine:3.19
 sudo minicontainer run --image=alpine-3.19 --ram=64M /bin/sh -c 'cat /etc/alpine-release'
 
-# 4. detached + logs
+# 5. detached + logs
 sudo minicontainer run -d --name web --image=alpine-3.19 --ram=64M /bin/sleep 300
 sudo minicontainer ps
 sudo minicontainer logs web
 sudo minicontainer stop web && sudo minicontainer rm web
 
-# 5. serve something over the bridge (busybox httpd; ports < 1024 are not bindable)
+# 6. serve something over the bridge (busybox httpd; ports < 1024 are not bindable)
 sudo minicontainer pull busybox:latest
 sudo minicontainer run -d --name web --image=busybox-latest --ram=32M --net=bridge -p 8080:8080 \
   /bin/sh -c 'mkdir -p /tmp/www && echo hello > /tmp/www/index.html && exec httpd -f -p 8080 -h /tmp/www'
@@ -104,6 +107,7 @@ explicit `--base=REF`.
 ## CLI at a glance
 
 ```text
+minicontainer wizard | help [command]
 minicontainer run [--name=ID] [-d] [--rm] [--restart=no|on-failure|always] [--init]
                  [--rootfs=DIR | --image=NAME] [--ram=64M] [--cpu=20] [--pids=64]
                  [--memory-high=32M] [--cpu-weight=100] [--io=1M] [--disk=100M]

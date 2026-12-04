@@ -56,7 +56,7 @@ Kiểm tra kết quả:
 
 ```bash
 file build/minicontainer   # ELF 64-bit ... ARM aarch64, statically linked, stripped
-ls -l build/minicontainer  # ~286 KB
+ls -l build/minicontainer  # ~290 KiB (296.736 B với LTO)
 ```
 
 ### 2.2. Build giống CI (4 kiến trúc, không cần cài cross-toolchain)
@@ -156,6 +156,41 @@ remount read-only cho bind của tmpfs (`EPERM`) và tool sẽ báo lỗi (cố 
 ## 5. Các lệnh
 
 Cú pháp chung: `minicontainer [run] [flags] <cmd> [args...]` — chữ `run` có thể bỏ.
+
+### 5.0. `wizard` — menu cấu hình (người mới nên dùng)
+
+Không cần nhớ `--ram`, `--cpu`, `--net`, `-p`, `-v`. Chạy:
+
+```bash
+sudo minicontainer wizard
+# hoặc chỉ gõ `minicontainer` khi terminal là TTY
+```
+
+Wizard hỏi 7 bước, mỗi bước đều có giá trị mặc định (Enter để nhận):
+
+1. **Image** — chọn image đã có, hoặc nhập ref (`alpine:3.19`) để pull ngay.
+2. **Tên** — mặc định lấy theo image; báo lỗi nếu tên đã tồn tại.
+3. **RAM** — 32M / 64M (mặc định) / 128M / 256M / tự nhập.
+4. **CPU** — 20% / 50% (mặc định) / 100% / tự nhập.
+5. **Mạng** — host (mặc định) / isolated / bridge; bridge hỏi thêm port.
+6. **Volume** — tùy chọn, hỏi thư mục host và thư mục trong container.
+7. **Lệnh + chế độ nền** — Enter để dùng CMD của image.
+
+Sau đó wizard in bản tóm tắt và lệnh `run` tương đương, rồi hỏi chạy ngay. Container tạo bởi
+wizard vẫn `stop` / `start` / `rm` / `logs` như bình thường vì `run` lưu `orig_argv`.
+
+```text
+[3/7] RAM
+  1) 32M  - rat nhe
+  2) 64M  - nhe (khuyen nghi)  (mac dinh)
+...
+Lenh tuong duong:
+  minicontainer run -d --name web --image=alpine-3.19 --ram=67108864 --cpu=50 --net=host -p 8080:80
+```
+
+Các flag nâng cao (`--pids`, `--io`, `--memory-high`, `--cpu-weight`, `--ulimit`, `--seccomp`)
+không có trong wizard; dùng `run` trực tiếp khi cần. `minicontainer help run` in ví dụ ngắn,
+`minicontainer wizard --help` in hướng dẫn wizard.
 
 ### 5.1. `run` (foreground)
 

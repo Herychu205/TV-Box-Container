@@ -7,7 +7,7 @@ ifeq ($(origin CC),default)
 CC := $(TOOLCHAIN)gcc
 endif
 STRIP ?= $(TOOLCHAIN)strip
-CFLAGS ?= -static -Os -Wall -ffunction-sections -fdata-sections -fno-unwind-tables -fno-asynchronous-unwind-tables -fno-ident -Wl,--gc-sections -Wl,--build-id=none
+CFLAGS ?= -static -Os -Wall -ffunction-sections -fdata-sections -fno-unwind-tables -fno-asynchronous-unwind-tables -fno-ident -flto=auto -Wl,--gc-sections -Wl,--build-id=none
 SRC = $(filter-out src/seccomp_strict_%.c,$(wildcard src/*.c))
 OUT = minicontainer
 

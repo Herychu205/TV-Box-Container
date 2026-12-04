@@ -649,6 +649,7 @@ EOF
 t "P4.5 compose: up 3 service" sh -c "$MC compose -f $UP/compose.yml up >/dev/null && $MC ps | grep -q c${CS}a && $MC ps | grep -q c${CS}b && $MC ps | grep -q c${CS}c"
 t "P4.5 compose: ps liet ke du" sh -c "$MC compose -f $UP/compose.yml ps | grep -q c${CS}a"
 t "P4.5 compose: down don sach" sh -c "$MC compose -f $UP/compose.yml down >/dev/null && ! $MC ps | grep -q c${CS}a && ! $MC ps | grep -q c${CS}b && ! $MC ps | grep -q c${CS}c"
+t "P0 help/wizard --help" sh -c "$MC help >/tmp/h 2>&1 && head -1 /tmp/h | grep -q '^Usage:' && $MC help run 2>&1 | grep -q '^Vi du:' && $MC wizard --help 2>&1 | grep -q 'preset'"
 rm -rf $UP
 echo "=== leak ==="
 t "mount leak = 0" sh -c "! mount | grep -Fq '$BR/' && ! mount | grep -Fq '$ALP/'"

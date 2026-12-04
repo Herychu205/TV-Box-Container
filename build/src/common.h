@@ -199,6 +199,7 @@ int cgroup_empty(const char *cgdir);
 
 int do_run(struct cfg *c);
 int do_pull(int argc, char **argv);
+int do_wizard(int argc, char **argv);
 int do_sdk(int argc, char **argv);
 
 int do_stats(const char *id, int json);
@@ -275,6 +276,8 @@ void log_purge(const char *statedir);
 int oci_to_argv(const char *bundle, char **av, int maxav);
 void parse_args(int argc, char **argv, struct cfg *c);
 void print_usage(const char *prog);
+void print_run_help(const char *prog);
+void print_wizard_help(const char *prog);
 
 int valid_name(const char *s);
 int run_wait(char *const av[]);

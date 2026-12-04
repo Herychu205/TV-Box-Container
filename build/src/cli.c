@@ -187,7 +187,7 @@ void parse_args(int argc, char **argv, struct cfg *cf) {
 				cf->ulimits[cf->nulimits] = NULL;
 				break;
 			case 1:
-				print_usage(prog);
+				print_run_help(prog);
 				exit(0);
 			case '?':
 				fprintf(stderr, "minicontainer: unknown option or missing argument\n");
@@ -203,6 +203,20 @@ void parse_args(int argc, char **argv, struct cfg *cf) {
 	if (optind < argc) {
 		cf->cmd = &argv[optind];
 	}
+}
+
+void print_run_help(const char *prog) {
+    fprintf(stderr,
+        "Usage: %s run [options] [command...]\n\n"
+        "Vi du:\n"
+        "  %s run --image=alpine-3.19 --ram=64M /bin/sh\n"
+        "  %s run -d --name web --image=nginx-alpine --net=bridge -p 8080:80 nginx -g 'daemon off;'\n"
+        "  %s wizard    # tra loi vai cau hoi\n\n"
+        "Tuy chon: --image=NAME --name=ID --ram=64M --cpu=50\n"
+        "  --net=host|isolated|bridge  -p HOST:CTR[/udp]  -v HOST:CTR[:ro]\n"
+        "  --env K=V  -d  --restart=no|on-failure|always  --read-only\n"
+        "  --seccomp=default|strict|off|FILE  --emulate\n",
+        prog, prog, prog, prog);
 }
 
 void print_usage(const char *prog) {
@@ -225,5 +239,6 @@ void print_usage(const char *prog) {
 		"       %s init <dir> [--pip=PKG]... [--base=IMAGE] |\n"
 		"       %s export [--arch=ARCH] [--base=REF] <image>... -o <bundle.tar.gz> |\n"
 		"       %s import <bundle> [--verify=PUBKEY] |\n"
-		"       --version\n", prog, prog, prog, prog, prog, prog, prog, prog, prog, prog, prog, prog, prog, prog);
+		"       %s wizard | help [command]\n"
+		"       --version\n", prog, prog, prog, prog, prog, prog, prog, prog, prog, prog, prog, prog, prog, prog, prog);
 }

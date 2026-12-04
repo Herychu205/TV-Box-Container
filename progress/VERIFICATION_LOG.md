@@ -1602,3 +1602,31 @@ Chạy lại toàn bộ sau khi thêm demo ML, dùng đúng binary 2.1.0 đã bu
   siết trong `demo-cross-ship/README.md` §8, chưa sửa trong phiên này.
 - Không tag/release; chờ xác nhận.
 
+
+### Guided wizard + help (2026-12-05 02:00–02:40)
+
+- **Thêm `build/src/wizard.c`**: menu 7 bước (image, tên, RAM, CPU, mạng, volume, lệnh + nền),
+  preset RAM/CPU, tự pull image còn thiếu, kiểm tra tên trùng trong `/run/minicontainer`, in
+  summary + lệnh `run` tương đương rồi hỏi chạy ngay. Gõ `minicontainer` trên TTY cũng mở wizard.
+- **Help**: `minicontainer help`, `help run`, `help wizard`; `run --help` in ví dụ ngắn; `run`
+  không tham số in hướng dẫn thay vì lỗi rootfs; dòng `wizard | help [command]` trong usage
+  được căn lề.
+- **x86_64 harness** (Ubuntu 24.04, Docker privileged): `help` rc=0, `help run`/`wizard --help`
+  đúng, `run` không tham số rc=1 + usage; wizard foreground `/bin/true` rc=0; auto-pull
+  `alpine:3.19`; bridge `-p 18080:8080` → `curl 127.0.0.1:18080` **200**; volume
+  `bind:/tmp/wizvol:/data` đọc được file host; `ps`/`stop`/`rm`/`start` replay PASS.
+- **Box S905W** (binary cuối deploy): `--version` đúng, `help` rc=0, `help run`/`wizard --help`
+  đúng, `run` không tham số rc=1; wizard volume foreground `/bin/true` PASS, summary dùng
+  `--mount bind:...` (không còn `-v bind:...`).
+- **Box full suite** (196 case, trước lần sửa chuỗi summary volume): **195 PASS / 0 FAIL / 1 SKIP /
+  196**; SKIP `P3.8 --emulate`; T7 **59 ms**. Case mới `P0 help/wizard --help` PASS.
+- **Host full suite** (196 case, binary x86_64 LTO): **186 PASS / 0 FAIL / 10 SKIP / 196**;
+  T7 **17 ms**. Hai lần đầu fail do harness thiếu `ping`/`make` (không phải runtime); sau khi bổ
+  sung busybox/ping vào harness mới đạt kết quả trên.
+- **Build**: `make` aarch64 0 warning, binary **296.736 B** với `-flto=auto` (vẫn giữ stack
+  protector; gate 300.000 B). x86_64 glibc **1.209.760 B**. `make tools` trên host cần strip đúng
+  arch; không ảnh hưởng runtime.
+- **Giới hạn**: wizard chỉ dùng image trong store (không nhận `--rootfs`), không hỏi các flag
+  nâng cao (`--pids`, `--io`, `--memory-high`, `--cpu-weight`, `--ulimit`, `--seccomp`), và
+  không tự kiểm tra cổng host đã bị chiếm trước khi chạy. Người dùng nâng cao vẫn dùng `run`.
+- Không tag/release; chờ xác nhận.
