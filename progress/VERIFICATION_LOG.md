@@ -1630,3 +1630,23 @@ Chạy lại toàn bộ sau khi thêm demo ML, dùng đúng binary 2.1.0 đã bu
   nâng cao (`--pids`, `--io`, `--memory-high`, `--cpu-weight`, `--ulimit`, `--seccomp`), và
   không tự kiểm tra cổng host đã bị chiếm trước khi chạy. Người dùng nâng cao vẫn dùng `run`.
 - Không tag/release; chờ xác nhận.
+
+### v2.1.0 tag + release + hardware CI (2026-12-05)
+
+- Push `main` `378fbbe`; tag annotated **`v2.1.0`** trỏ `378fbbe`, release 8 asset:
+  `minicontainer-linux-{aarch64,armv7l,x86_64,riscv64}`, `test.sh`, `smoke-sdk.sh`, `install.sh`,
+  `SHA256SUMS.txt`. Release: https://github.com/NAMKHANH145/TV-Box-Container/releases/tag/v2.1.0
+- GitHub Actions tag run **`47420709696`**: **success**; hardware-test chạy thật trên box
+  **195 PASS / 0 FAIL / 1 SKIP / 196**, T7 **64 ms**; case `P0 help/wizard --help` PASS.
+- Lần chạy tag đầu tiên hardware-test fail `THIEU: minicontainer`: `test.sh` kiểm `-e "$MC"`,
+  nên `PATH` không đủ. Sửa workflow (`dc751c0`): `export MC=/usr/local/bin/minicontainer`;
+  main run **`47420908969`** xanh, hardware-test **3m48s**, cùng kết quả 195/0/1/196, T7 **57 ms**.
+  Tag `v2.1.0` vẫn trỏ commit cũ (workflow cũ); rerun failed job của tag xanh nhờ runner env
+  `MC=/usr/local/bin/minicontainer`, và workflow trên main đã sửa để các tag sau không phụ thuộc env.
+- Self-hosted runner **`tvbox-s905w`** (labels `self-hosted`, `Linux`, `ARM64`, `aarch64`) online,
+  chạy systemd service; repo variable `MC_HARDWARE_TESTS=true`. Hardware job chỉ chạy khi push
+  `main`/tag, không chạy PR. Runner chạy root vì `test.sh` cần namespace/cgroup.
+- CI 4 arch musl: x86_64 **265.600 B**, aarch64 **289.952 B**, armv7l **288.932 B**,
+  riscv64 **277.616 B**, tất cả dưới gate 300 KB. Local Ubuntu 22.04/24.04 lần lượt
+  189/0/7 và 190/0/6 trên 196 case.
+- Chưa soak 24 h sau release; đó là việc còn lại.

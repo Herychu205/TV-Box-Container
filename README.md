@@ -6,14 +6,14 @@ A zero-daemon container runtime in C for small Linux devices — one static bina
 service, no containerd, no runc. It runs OCI/Docker images and rootfs tarballs on a 1.8 GB TV Box
 (Amlogic S905W, aarch64, cgroup v2 only) and on ordinary x86_64 Linux.
 
-**v2.1.0** · aarch64 musl binary **~286 KB** · `0 MB` RAM when idle · MIT
+**v2.1.0** · aarch64 musl binary **~290 KiB** · `0 MB` RAM when idle · MIT
 
 ## Why
 
 | | minicontainer | Docker on the same box |
 |---|---|---|
 | Idle processes | **0** (nothing runs until you run a container) | dockerd + containerd |
-| Engine size | **~280 KB** (one static binary) | hundreds of MB |
+| Engine size | **~290 KB** (one static binary) | hundreds of MB |
 | Install | copy one file | package manager + daemon + service |
 | Root filesystem switch | `chroot` (works under this kernel's userns) | overlayfs + pivot_root |
 | Scope | run images, pull, build, logs, A/B update | full Docker platform |

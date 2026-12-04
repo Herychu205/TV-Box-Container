@@ -2,11 +2,11 @@
 
 > Đọc file này trước khi làm bất cứ gì. Đây là dự án container runtime zero-daemon bằng C cho
 > TV Box Amlogic S905W (aarch64, 1.8 GB RAM, Ubuntu 26.04, kernel `6.18.38-meson64`).
-> Trạng thái: **v2.1.0** (chưa tag) · `test.sh` **196 case**: box S905W **195 PASS / 0 FAIL / 1 SKIP**,
+> Trạng thái: **v2.1.0 đã tag + release** (2026-12-05) · `test.sh` **196 case**: box S905W **195 PASS / 0 FAIL / 1 SKIP**,
 > Ubuntu 24.04 host **186 PASS / 0 FAIL / 10 SKIP** (đo 2026-12-05) · gate P6.4 **10/10** ·
 > binary musl **296.736 B** (aarch64 Buildroot) / 1.209.760 B (x86_64 glibc harness), cả hai < 300 KB ·
 > p50 **~59 ms** trên box · `/dev/watchdog` reset thật đã kiểm · journald thật · 4 arch build < 300 KB ·
-> ship container 2 chiều laptop↔box đã chạy thật · demo ML decision tree hai chiều đã chạy thật: train trên laptop → box native aarch64 (e_machine=183), train trên box → laptop native x86_64 (e_machine=62) · **việc còn lại: tag/release v2.1.0 sau xác nhận, soak 24 h**.
+> ship container 2 chiều laptop↔box đã chạy thật · demo ML decision tree hai chiều đã chạy thật: train trên laptop → box native aarch64 (e_machine=183), train trên box → laptop native x86_64 (e_machine=62) · CI GitHub xanh, hardware-test chạy trên box; việc còn lại: soak 24 h sau release.
 
 ## 1. Thứ tự đọc (khoảng 25 phút)
 
@@ -116,18 +116,18 @@ ssh root@<IP_BOX> 'cd /root && bash test.sh'          # 195 PASS / 0 FAIL / 1 SK
 ## 6. Việc tiếp theo (theo thứ tự)
 
 1. Soak 24 h: `ITER=117000 bash build/soak.sh` trên box, ghi kết quả vào `progress/VERIFICATION_LOG.md`.
-   Đây là việc **duy nhất** còn lại của v2.0.
+   Đây là việc còn lại sau khi v2.1.0 đã release.
 2. `bash test.sh` trên box đã chạy 2026-12-05: **195 PASS / 0 FAIL / 1 SKIP / 196** (SKIP là
    `P3.8 --emulate`). Còn lại: Ctrl-C 20 lần liền để kiểm đường dọn dẹp.
    **Không chạy test.sh đồng thời với soak.sh** (assertion cleanup là toàn cục, sẽ FAIL oan).
-3. **v2.0.0 đã tag + release published** (2026-11-17, 8 asset): hardware-only đã verify
+3. **v2.1.0 đã tag + release** (2026-12-05, 8 asset: 4 binary musl + test.sh + smoke-sdk.sh + install.sh + SHA256SUMS); CI `47420709696` xanh, hardware-test trên box **195 PASS / 0 FAIL / 1 SKIP / 196**; runner tự host `tvbox-s905w` đã bật. **v2.0.0 đã tag + release published** (2026-11-17, 8 asset): hardware-only đã verify
    `/dev/watchdog` thật (reset ~2 s) + 5 reboot liên tiếp (0 leftover) + journald. Còn lại: p50,
    6-image corpus, `nginx`+`redis` name resolution, soak 24 h. Bản `v1.5.4` tag 2026-11-12
    (84/84, soak 6000) là mốc cuối trước đó. Lưu ý: `v1.5.3` có CI build đỏ (trùng
    `install_filter_strict`) — dùng `v1.5.4` trở đi.
-4. Verify 4 asset musl trên phần cứng thật (hiện chỉ aarch64 build local); asset mới có kèm
+4. Asset v2.1.0 đã build 4 arch trên CI; mới verify phần cứng thật trên aarch64/box. Asset có kèm
    `smoke-sdk.sh` nên mỗi arch tự kiểm được `sdk` mà không cần root.
-5. Self-hosted runner aarch64 chạy `test.sh` trước release.
+5. Self-hosted runner aarch64 `tvbox-s905w` đã bật; hardware-test xanh trên main và tag v2.1.0.
 
 Đã xong 2026-11-17: stranger install test (container sạch, 22 s + curl 200 qua bridge), docs sync
 (README quickstart bước 5 + nginx recipe, COMPAT limits, CHANGELOG, VERIFICATION_LOG), tag `v2.0.0`

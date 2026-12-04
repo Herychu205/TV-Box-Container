@@ -19,7 +19,7 @@ All measured numbers refer to the environment recorded in
 - Makefile dùng `-flto=auto`; binary aarch64 musl còn **296.736 B**, vẫn dưới gate 300.000 B.
 - Test matrix thêm case `P0 help/wizard --help` (196 case).
 
-## 2.1.0 — 2026-12-03
+## 2.1.0 — 2026-12-05
 
 One image can be normalized to another CPU architecture at `export` time, without qemu and
 without building the other architecture on the small box.
