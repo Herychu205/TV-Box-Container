@@ -1,18 +1,25 @@
 # Gateway recipe (2 services)
 
-nginx in front of a Python API, both on the compose-lite bridge network. nginx resolves the API by
-the compose service name `api` through `/etc/hosts`.
+nginx in front of a Python API, both on the same bridge network. nginx resolves the API by its
+container name through `/etc/hosts` (the bridge writes every container there), so no DNS server and
+no compose engine are involved.
 
 ```bash
-minicontainer pull nginx:alpine
+minicontainer pull nginx:1.25-alpine
 minicontainer pull python:3.12-alpine
 minicontainer build -t recipe-gateway-api:1 recipes/gateway/api
 minicontainer build -t recipe-gateway-web:1 recipes/gateway/web
-minicontainer compose -f recipes/gateway/compose.yml up
+
+minicontainer run -d --name gw-api --image recipe-gateway-api:1 --net=bridge -m 64M \
+    python3 /app/server.py
+minicontainer run -d --name gw-web --image recipe-gateway-web:1 --net=bridge -p 8080:80
+
 curl -fsS http://127.0.0.1:8080/ | grep -o 'gateway api ok'
-minicontainer compose -f recipes/gateway/compose.yml ps
-minicontainer compose -f recipes/gateway/compose.yml down
+minicontainer ps
+minicontainer stop gw-web gw-api && minicontainer rm gw-web gw-api
 ```
 
-Expected output is in `expected.txt`. Both services use `network: bridge`; if the bridge cannot be
-created, run the same containers with `network: host` and adjust the proxy target to `127.0.0.1:8000`.
+Expected output is in `expected.txt`. Both containers use `--net=bridge`; if the bridge cannot be
+created, run the API with `--net=host` and point the proxy at `127.0.0.1:8000` instead.
+
+> Before 2.2.0 this recipe used `minicontainer compose`; that command was removed.
