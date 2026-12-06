@@ -19,7 +19,7 @@ jobs:
       - name: Build x86_64 (musl)
         run: |
           docker run --rm -v "$GITHUB_WORKSPACE":/io -w /io/build muslcc/x86_64:x86_64-linux-musl \
-            sh -c 'rm -f minicontainer && gcc -static -Os -Wall -ffunction-sections -fdata-sections -fno-unwind-tables -fno-asynchronous-unwind-tables -fno-ident -Wl,--gc-sections -Wl,--build-id=none -o minicontainer $(ls src/*.c | grep -v seccomp_strict_) && strip -s minicontainer'
+            sh -c 'rm -f minicontainer && gcc -static -no-pie -fno-pie -Os -Wall -ffunction-sections -fdata-sections -fno-unwind-tables -fno-asynchronous-unwind-tables -fno-ident -Wl,--gc-sections -Wl,--build-id=none -o minicontainer $(ls src/*.c | grep -v seccomp_strict_) && strip -s minicontainer'
           stat -c '%n %s bytes' build/minicontainer
       - name: sdk init/pack (11 check, khong can root)
         run: bash build/smoke-sdk.sh
@@ -128,6 +128,10 @@ jobs:
       # Flags mirror build/Makefile (the images ship no make, only the compiler).
       # src/seccomp_strict_*.c are generated per arch and all define the same
       # symbols, so only one may be compiled (the Makefile filters them too).
+      # -no-pie/-fno-pie: the riscv64 muslcc toolchain defaults to PIE, and a PIE
+      # link with -static puts relocations into .rodata ("read-only segment has
+      # dynamic relocations"). Pinning non-PIE keeps all four arches linkable and
+      # the binary a plain static ELF.
       - name: Build static binary (musl)
         run: |
           docker run --rm -v "$GITHUB_WORKSPACE":/io -w /io/build muslcc/x86_64:${{ matrix.musl }} \
