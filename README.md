@@ -99,92 +99,115 @@ explicit `--base=REF`.
 | Resources | cgroup v2 `memory.max`/`memory.high`, `cpu.max`/`cpu.weight`, `pids.max`, `io.max`, disk watchdog, `--ulimit` |
 | Networking | `host`, `isolated`, `bridge` (veth + NAT), TCP/UDP publish, container names in `/etc/hosts` |
 | Images | `pull` from a registry or an OCI layout, `build` from a Dockerfile subset, `load`/`save`/`rmi`, `export`/`import` signed bundles, cross-arch `export --arch` |
-| Filesystems | `-v host:container[:ro]`, `--mount bind|tmpfs|proc|devpts`, multiple OCI `mounts[]` |
+| Filesystems | `-v host:container[:ro]` (files and directories), `--device SRC[:DST[:rwm]]`, `--mount bind|tmpfs|proc|devpts`, multiple OCI `mounts[]` |
 | Operations | A/B rootfs update with health gate and rollback, signed packages, zstd delta, Prometheus textfile metrics, journald events, hardware watchdog feeder |
-| Orchestration | `compose` (YAML subset, up to 16 services), `service create` systemd unit |
+| Several services | one `run -d` per service on a shared bridge (name resolution via `/etc/hosts`), `service create` systemd unit |
 | Diagnostics | `check`, `check --json`, `version --json`, `--emulate` (qemu, slow) |
 
-## CLI at a glance
+## Start in two commands
+
+```bash
+minicontainer setup     # checks kernel/userns/cgroup/iptables, writes defaults, offers the first image
+minicontainer           # full-screen menu: containers / create / run / images / settings / doctor / ship / update
+```
+
+`minicontainer` with no arguments opens a **full-screen menu** (arrow keys, `hjkl`, `1-9`, `q`)
+when stdin is a terminal; without a TTY it prints the grouped usage and exits, so scripts and CI
+never hang. Every action prints the equivalent CLI command before running it, and the settings
+screen persists image/name/ram/cpu/net/ports/volume/detach to `/etc/minicontainer/ui.conf`
+(`MC_UI_CONF` overrides it). No ncurses, no Python — the menu lives in the same 317 KiB binary.
 
 ```text
-minicontainer wizard | help [command]
+minicontainer wizard | menu | setup [--yes] | help [command]
 minicontainer run [--name=ID] [-d] [--rm] [--restart=no|on-failure|always] [--init]
                  [--rootfs=DIR | --image=NAME] [--ram=64M] [--cpu=20] [--pids=64]
                  [--memory-high=32M] [--cpu-weight=100] [--io=1M] [--disk=100M]
                  [--net=host|isolated|bridge] [-p 8080:80[/udp]] [-v SRC:DST[:ro]]
-                 [--env=K=V] [-w DIR] [--read-only] [--seccomp=default|strict|FILE.json]
-                 [--ulimit nofile=1024] [--health-cmd=CMD] [--emulate] CMD [ARGS...]
+                 [--device=SRC[:DST[:rwm]]] [--env=K=V] [-w DIR] [--read-only]
+                 [--seccomp=default|strict|FILE.json] [--ulimit nofile=1024]
+                 [--health-cmd=CMD] [--emulate] CMD [ARGS...]
+minicontainer docker run [Docker-like flags] IMAGE [CMD...]   # facade over run
 minicontainer ps|stats|logs|inspect|stop|rm|start|restart|exec|cp ...
 minicontainer pull REF | pull --offline=DIR | images | load | save | rmi | gc
 minicontainer build -t NAME:tag [-f Dockerfile] [--no-cache] [--platform=linux/arm64] CONTEXT
 minicontainer export IMAGE -o BUNDLE | export --arch=ARCH [--base=REF] IMAGE -o MULTI | import BUNDLE [--verify=KEY]
-minicontainer update apply PKG [--verify=KEY] [--health-cmd=CMD] [--link=PATH]
-minicontainer update status|rollback|current|diff|patch ...
-minicontainer compose [-f FILE] up|down|ps
 minicontainer metrics [--stdout] [--dir=DIR]
 minicontainer watchdog [--pid=PID] [--timeout=30] [--device=/dev/watchdog]
 minicontainer check [--json] | version [--json] | sdk init|pack | service create
 ```
 
-## Compose-lite
+## Device access and the Docker-like CLI
 
-A strict subset of `docker-compose.yml` (not a full YAML engine):
-
-```yaml
-services:
-  api:
-    image: python:3.12-alpine
-    command: ["python", "-m", "http.server", "8000"]
-    network: bridge
-    memory: 64M
-  web:
-    image: nginx:alpine
-    ports: ["8080:80"]
-    network: bridge
-    restart: always
-```
+`--device=SRC[:DST[:rwm]]` is stronger than a plain `-v` bind: the runtime checks that `SRC`
+is a char/block device, creates a **file** mount target, and maps container gid 0 to the
+node's host gid. A normal `crw-rw---- root:input` evdev node therefore works without
+`chmod 666` on the host. This was verified on the S905W with the real `meson-ir` driver:
 
 ```bash
-sudo minicontainer compose -f compose.yml up
-sudo minicontainer compose -f compose.yml ps
-sudo minicontainer compose -f compose.yml down
+minicontainer run --rootfs=/tmp/ir-rootfs \
+  --device=/dev/input/event0:/dev/input/event0 \
+  /bin/ird --probe --device /dev/input/event0
+# {"ok":true,...,"name":"meson-ir",...}
 ```
 
-Supported keys: `image`, `rootfs`, `command`, `ports`, `environment`, `volumes`, `network`
-(`bridge`/`host`/`isolated`), `restart`, `memory`, `cpus`. No `depends_on`, `build`, secrets,
-healthchecks or profiles — build images first, then reference them by name.
-
-## A/B rootfs updates
-
-A package is a tar (`.tar`, `.tar.gz`, `.tar.zst`) containing `rootfs/` and an optional
-`manifest.json`:
-
-```json
-{ "arch": "aarch64", "version": "2.1.0" }
-```
+The optional facade translates familiar Docker flags and then execs the same binary as `run`:
 
 ```bash
-# health is checked on the staged tree BEFORE the inactive slot is touched
-sudo minicontainer update apply /srv/rootfs-2.1.0.tar.gz \
-  --verify=/etc/minicontainer/release.pub \
-  --link=/opt/rootfs \
-  --health-cmd='wget -qO- http://127.0.0.1:8080/health'
+minicontainer docker run --rm --device=/dev/null --entrypoint=/bin/sh \
+  alpine-3.19 -c 'test -c /dev/null && echo ok'
 
-sudo minicontainer update status
-sudo minicontainer update rollback   # switch back to the last good slot
+# inspect the translation without running anything
+minicontainer docker run --dry-run --rm --device=/dev/null --name=ir \
+  --entrypoint=/bin/ird alpine-3.19 --probe --device /dev/input/event0
 ```
 
-Slots live under `/var/lib/minicontainer/update/slots/{A,B}`; `current` is an atomic symlink and
-`/opt/rootfs` follows `current/rootfs`. A bad package leaves the running slot and the fallback
-untouched. `--verify` checks a minisign Ed25519 signature (`pkg.sig`); packages with `..` members,
-device nodes, a missing `/bin/sh`, or a foreign architecture are rejected.
+It supports `--name`, `--device`, `-e/--env`, `-v/--volume`, `--mount`, `-w`, `-u`,
+`-p/--publish`, `--network=host|none|bridge`, `--rm`, `--init`, `--read-only`,
+`--restart`, `--entrypoint`, `--memory`/`-m`, `--cpus` (only `(0,1]` and at least `0.01`; native `--cpu`
+is an integer percentage of one core, so finer values are rejected instead of rounded to zero),
+`--hostname`, `-d`, and `--dry-run`. `-i`/`-t`/`-it`/`-dit` are accepted as no-ops (stdio is
+inherited; no TTY is allocated). Unsupported flags fail loudly. It is **not** Docker and never
+starts a Docker daemon; `--entrypoint` plus a command is passed as an explicit argv to `run`.
+Without `--network`, it keeps the native default (`host`), not Docker's `bridge`; pass
+`--network=bridge` to opt in explicitly.
 
-Delta updates (requires `zstd` on the host):
+## Ship: one file in, one file out
+
+`Ship` packs an image into **one** `.tar.gz` you hand over yourself — no registry, no network, no
+scp step inside the tool. The file holds `manifest.json` (name/arch/size/sha256) and `image.tar`
+(config, env, argv, rootfs). On the other machine: Ship → Unpack, then run the name it prints.
 
 ```bash
-minicontainer update diff old.tar.gz new.tar.gz -o update.patch.zst
-minicontainer update patch old.tar.gz update.patch.zst -o new-restored.tar.gz
+minicontainer export myapp:1 -o myapp.tar.gz            # one file
+minicontainer export --arch=aarch64 myapp:1 -o myapp-arm.tar.gz
+minicontainer import myapp.tar.gz                        # other machine
 ```
+
+## The image catalog (menu → Images)
+
+`catalog/apps.json` is a short list of ready images with one line about each. The menu downloads it
+once, caches it, and lets you pull with `Enter` and no typing; `MC_CATALOG_URL` points it at another
+JSON file and `MC_CATALOG_FILE` uses a local one (so the screen also works with no network).
+Format and rules: [catalog/README.md](catalog/README.md).
+
+## Several services on one box
+
+There is no compose engine any more (removed in 2.2.0). Two services are two containers on the same
+bridge, and the bridge writes every container into `/etc/hosts` under its name, so `web` reaches
+`http://api:8000` with no DNS server:
+
+```bash
+sudo minicontainer run -d --name api --image python-3.12-alpine --net=bridge \
+     -m 64M python -m http.server 8000
+sudo minicontainer run -d --name web --image nginx-1.25-alpine --net=bridge -p 8080:80
+sudo minicontainer ps
+sudo minicontainer stop web api && sudo minicontainer rm web api
+```
+
+> **Removed in 2.2.0:** `minicontainer compose` and the `minicontainer update ...` A/B rootfs
+> updater. A device runs one image, and the thing worth updating is the ~330 KB binary itself
+> (menu → **Update**, or `install.sh`). `docker compose` is still available for anyone who already
+> has it, and the `docker` facade still translates `docker run`.
 
 ## Monitoring and watchdog
 
@@ -207,14 +230,31 @@ journald; there is no libsystemd dependency and no event is required for operati
 - **Linux only**, **root required**, **cgroup v2 only** (no cgroup v1 fallback).
 - Root switch uses **`chroot`**, not `pivot_root` (pivot_root returns `EPERM` under this kernel's
   user namespace).
-- `--net=bridge` has **no DNS and no outbound NAT**; containers reach each other by name through
-  `/etc/hosts`, and published ports work. Ports below 1024 cannot be bound inside the container.
+- `--net=bridge` has **no DNS resolver**; containers reach each other by name through
+  `/etc/hosts`, while outbound NAT and published ports work. Ports below 1024 cannot be bound
+  inside the container.
 - Images are OCI/Docker **subset**: no volumes-from, no full compose, no Kubernetes, no rootless.
+- `--device` maps **one host gid** (container gid 0) because the user namespace has one gid.
+  Multiple device sources with different groups fail loudly; there is no device-cgroup allowlist,
+  so DAC permissions and explicit root still matter. The `:r` permission sets a read-only bind
+  mount, but that is not a device-cgroup write denial; some char drivers still accept writes.
+- Because that gid mapping is container-wide, files the container creates in a bind mount carry
+  the device's host gid, and it holds that host group's DAC rights on paths it can see.
+- A device node owned `0600 root:root` (for example `/dev/watchdog`) is **not usable** through
+  `--device`: the container uid is host 65534 and the group bits are 0, so it returns `EACCES`.
+  Use a `0660` node, `chgrp`/`chmod` on the host, or the host-side `minicontainer watchdog`.
+- Compose-lite skips unknown service keys, so `devices:` is ignored — pass `--device` to `run`.
+- A bind-mount source must be traversable by the mapped container root (host uid 65534). A file
+  under a host directory with mode 0700 cannot be opened by the container even though the path
+  exists; the runtime reports the `stat`/EACCES error instead of pretending it is "not found".
+- The `docker` facade is a small translation layer over `run`, not a Docker-compatible engine.
+  Images' `Entrypoint` and `Cmd` are flattened by the image loader, so an explicit command
+  replaces the image argv; use `--entrypoint` + command when you need Docker's override shape.
 - Docker seccomp JSON is supported through a **name table subset**, not every syscall.
 - `--emulate` runs a foreign-arch rootfs through qemu-user; expect 4–20× slowdown and reduced
   seccomp isolation.
-- Hardware numbers for the S905W (p50 latency, OOM behavior, watchdog reset) are **not yet
-  measured**; CI numbers below are x86_64.
+- Hardware numbers for the S905W (p50 latency, OOM behavior, watchdog reset) are recorded in
+  [progress/VERIFICATION_LOG.md](progress/VERIFICATION_LOG.md); the CI numbers below are x86_64.
 
 See [COMPAT.md](COMPAT.md) for a requirement-by-requirement table with verification commands.
 
@@ -222,14 +262,13 @@ See [COMPAT.md](COMPAT.md) for a requirement-by-requirement table with verificat
 
 | Version | Status |
 |---|---|
-| latest (v2.0.x) | supported |
-| previous minor (v1.5.x) | security fixes only |
+| latest (v2.2.x) | supported |
+| previous minor (v2.1.x) | security fixes only |
 | older | unsupported |
 
-`supported` means the x86_64 test matrix and the release build pass. `experimental` means
-build-verified only: **aarch64 runtime on the S905W, armv7l, riscv64, hardware watchdog reset,
-journald delivery, and compose over bridge**. Deprecations are announced in
-[CHANGELOG.md](CHANGELOG.md) one minor release before removal.
+`supported` means the x86_64 test matrix and the release build pass, and the aarch64 box
+matrix is green. `experimental` means build-verified only: **armv7l and riscv64**. Deprecations
+are announced in [CHANGELOG.md](CHANGELOG.md) one minor release before removal.
 
 ## Build and test
 
@@ -239,15 +278,37 @@ make                         # default: buildroot aarch64 musl toolchain
 make CC=gcc STRIP=strip      # native glibc for the local test matrix
 make tools                   # bomb/breakout helpers for test.sh
 
-bash test.sh                 # full matrix on the box (root)
+bash test.sh                 # full matrix on the box (root), 204 cases
 bash local-test.sh           # same matrix on any root Linux host
 bash smoke-sdk.sh            # 11 checks, no root, no box (CI)
+bash smoke-docker.sh         # 23 facade flag-translation checks, no root/image (CI)
+bash smoke-ui.sh             # 10 help/menu/setup checks (menu driven through a pty), no root (CI)
+
+# focused --device/file-bind/docker-facade checks (box root, not Docker-in-Docker)
+MC=/usr/local/bin/minicontainer ROOTFS=/opt/rootfs IMAGE=alpine-3.19 \
+  IR_ROOTFS=/tmp/ir-rootfs bash test-compat.sh    # 14 cases
 ```
 
-Current evidence: **176 PASS / 0 FAIL / 7 SKIP (183 total)** on x86_64 glibc, Ubuntu 24.04
-privileged container, kernel 6.8.0-124, cgroup v2. The aarch64 musl binary is cross-built
-(280,112 B, 0 warnings) but has not been executed on the TV Box yet. Details and every number are
-in [progress/VERIFICATION_LOG.md](progress/VERIFICATION_LOG.md) and [PLAN_FINAL.md](PLAN_FINAL.md).
+Focused layer evidence (S905W, 2026-12-05, artifact `08a9441a…`): **11 PASS / 0 FAIL / 0 SKIP**,
+including a real `ird --probe` through `--device=/dev/input/event0`, a real `alpine-3.19` run
+through the `docker` facade, a detached `--device` container replayed by `start`, and enforced
+read-only file binds via the `mount_setattr` fallback. v2.2.0 re-ran the grown suite on the same
+board: **14 PASS / 0 FAIL / 0 SKIP** (adds directory `:ro`, two devices on one gid, and a check
+that files created in a bind mount carry the device gid).
+
+Current box evidence (S905W, 2026-12-06, artifact `afe23800…`, v2.2.0, 321,384 B, 0 warnings):
+full matrix **203 PASS / 0 FAIL / 1 SKIP / 204** (SKIP is `P3.8 --emulate`) and the
+`--device`/file-bind/facade layer **14 PASS / 0 FAIL / 0 SKIP / 14**. The matrix ran *while this
+same box was also running Docker* (`portainer` + `samba` containers), and left **0 cgroups,
+0 bind mounts, 0 state dirs** behind. `run /bin/true` measured **61–68 ms** (T7 in the suite:
+58 ms) against **1770 ms** for `docker run --rm alpine:3.19 /bin/true` on the same board.
+A ten-workload integration suite (`TEST_10_SUBAGENT/`, both directions: laptop → box and
+box → laptop) passes **33/33 checks**, and it is what found five real bugs that are fixed in this
+build (build-cache layer mix-up, image `resolv.conf` overwritten, silent `-p` on `--net=host`,
+`--platform=linux/aarch64` rejected, no self entry in a bridge container's `/etc/hosts`).
+A 24 h soak (`ITER=117000`) is running; live rows are appended to
+[progress/SOAK_LIVE.md](progress/SOAK_LIVE.md). Details and every number are in
+[progress/VERIFICATION_LOG.md](progress/VERIFICATION_LOG.md).
 
 ## Documentation
 
@@ -259,8 +320,11 @@ in [progress/VERIFICATION_LOG.md](progress/VERIFICATION_LOG.md) and [PLAN_FINAL.
 | [PLAN_FINAL.md](PLAN_FINAL.md) | v2.0 plan (P0–P6), gates and measured results |
 | [TASK.md](TASK.md) | work split, definition of done, handoff |
 | [progress/](progress/) | phase logs, changelog, verification evidence |
+| [progress/RESEARCH-EMBEDDED-RUNTIMES.md](progress/RESEARCH-EMBEDDED-RUNTIMES.md) | landscape: balenaEngine/Torizon/crun/bubblewrap/udocker/oci2bin, why embedded needs containers, what minicontainer does differently (with measured numbers) |
+| [progress/SOAK_LIVE.md](progress/SOAK_LIVE.md) | live rows of the 24 h soak (generated every 2 min, not hand-edited) |
+| [progress/RESEARCH-UX-CLI.md](progress/RESEARCH-UX-CLI.md) | CLI/TUI UX: 2026 trends, comparison with Buildroot menuconfig and ESP-IDF, Docker CLI gaps, what v2.2.0 changed |
 | [recipes/](recipes/) | nginx, Node, Python, Mosquitto and a two-service gateway |
-| [demo-cross-ship/](demo-cross-ship/) | 4 runnable demos (v1 two-way ship, v2 pip wheels per arch, v3 hardware HAL, ML decision tree in both directions: laptop→box and box→laptop, native on each) with logs |
+| [demo-cross-ship/](demo-cross-ship/) | 4 runnable demos (v1 two-way ship, v2 pip wheels per arch, v3 hardware HAL, ML decision tree in both directions: laptop→box and box→laptop, native on each) with logs; one entry point: `bash demo-cross-ship/demo.sh` (menu, prerequisites check) |
 | [PLAN_NOV22.md](PLAN_NOV22.md) | plan: promote source packaging into a real `minicontainer pack/unpack` feature |
 
 ## Performance (measured 22 Nov 2026)

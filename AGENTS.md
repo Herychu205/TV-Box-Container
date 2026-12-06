@@ -2,11 +2,17 @@
 
 > Đọc file này trước khi làm bất cứ gì. Đây là dự án container runtime zero-daemon bằng C cho
 > TV Box Amlogic S905W (aarch64, 1.8 GB RAM, Ubuntu 26.04, kernel `6.18.38-meson64`).
-> Trạng thái: **v2.1.0 đã tag + release** (2026-12-05) · `test.sh` **196 case**: box S905W **195 PASS / 0 FAIL / 1 SKIP**,
-> Ubuntu 24.04 host **186 PASS / 0 FAIL / 10 SKIP** (đo 2026-12-05) · gate P6.4 **10/10** ·
-> binary musl **296.736 B** (aarch64 Buildroot) / 1.209.760 B (x86_64 glibc harness), cả hai < 300 KB ·
-> p50 **~59 ms** trên box · `/dev/watchdog` reset thật đã kiểm · journald thật · 4 arch build < 300 KB ·
-> ship container 2 chiều laptop↔box đã chạy thật · demo ML decision tree hai chiều đã chạy thật: train trên laptop → box native aarch64 (e_machine=183), train trên box → laptop native x86_64 (e_machine=62) · CI GitHub xanh, hardware-test chạy trên box; việc còn lại: soak 24 h sau release.
+> Trạng thái: **v2.1.0 đã tag + release** (2026-12-05). Working tree đang có **v2.2.0 chưa commit, chưa tag**:
+> `--device`, bind file, `:ro` qua `mount_setattr`, `docker run` facade.
+> **Đã đo trên box S905W với v2.2.0 (2026-12-06):** `test.sh` **203 PASS / 0 FAIL / 1 SKIP / 204**
+> (SKIP `P3.8 --emulate`), `test-compat.sh` **14/0/0**, `run /bin/true` **58–68 ms**
+> (`docker run` cùng board: 1770 ms), chạy được khi Docker + 2 container của nó đang bật, không để rác.
+> Soak 24 h `ITER=117000` đang chạy, log `/root/soak-220.log`, dòng live ở `progress/SOAK_LIVE.md`.
+> `smoke-docker.sh` 23 check + `smoke-sdk.sh` 11 check không cần root, chạy trên CI.
+> Binary musl aarch64 **329.584 B**, sha256 `d843dc53…` (TUI toàn màn hình, đã bỏ compose/update), gate CI **344.064 B (336 KiB)**; x86_64 glibc harness
+> 1.217.984 B · `/dev/watchdog` reset thật đã kiểm · journald thật · 4 arch build dưới gate
+> · ship container 2 chiều laptop↔box · demo ML hai chiều · CI GitHub xanh, hardware-test chạy trên box;
+> việc còn lại: soak xong + Ctrl-C 20 lần + tag/release v2.2.0.
 
 ## 1. Thứ tự đọc (khoảng 25 phút)
 
@@ -24,19 +30,23 @@
 ## 2. Cây làm việc
 
 ```
-build/src/*.c        32 module (main, cli, common, ns, namespace_setup, run, exec,
+build/src/*.c        34 module (main, cli, common, ns, namespace_setup, run, exec,
                      bridge, cgroup_v2, disk, seccomp, oci, state, systemd, pull, sdk,
-                     log, preflight, update, img, layer, json, build, ship, delta, multiarch, wizard) — ~7.500 dòng
+                     log, preflight, update, img, layer, json, build, ship, delta, multiarch, wizard,
+                     docker, menu) — ~12.200 dòng
                      (+ 5 file seccomp_strict_*.c sinh tự động, 638 dòng mỗi file)
 build/Makefile       make / make tools / make deploy BOX=… SSHPASS_FILE=… / make clean
-build/test.sh        196 case, phải xanh trước mọi PR (cần box + root)
+build/test.sh        204 case, phải xanh trước mọi PR (cần box + root)
 build/local-test.sh  chạy test.sh trên host Linux thường (cần root + /bin/busybox)
+build/test-compat.sh 14 case --device/bind file/:ro/gid/facade (cần root + /dev thật)
 build/smoke-sdk.sh   11 check sdk init/pack, không cần root/box — chạy cả trên CI
+build/smoke-docker.sh 23 check dịch flag `docker run --dry-run`, không cần root/box/image
+build/smoke-ui.sh    10 check help/menu/setup (menu test qua pty `script`), không cần root
 build/soak.sh        ITER=… (24 h ≈ ITER=117000), kiểm rò cgroup/mount/state
 build/bench.sh       độ trễ + so sánh Docker
 build/release.sh     tarball + SHA256SUMS, version đọc từ src/main.c
 profiles/            4 defconfig Buildroot + build.sh [--clean] (kiểm dung lượng trước build)
-.github/workflows/   CI 4 arch musl + smoke-sdk (push main/PR) + release theo tag
+.github/workflows/   CI 4 arch musl + smoke-sdk/smoke-docker (push/PR) + local-test + release theo tag
 progress/            lịch sử + bằng chứng
 ```
 
@@ -56,13 +66,16 @@ Phụ thuộc hai chiều duy nhất là qua `common.h`.
 
 ```bash
 cd build && make clean && make && make tools          # phải 0 warning
+bash smoke-sdk.sh && bash smoke-docker.sh && bash smoke-ui.sh   # không cần root/box/image
 
 # deploy (cần BOX và SSHPASS_FILE trong env, không ghi ra repo)
 make deploy BOX=<IP_BOX> SSHPASS_FILE=<file>
 scp bomb breakout root@<IP_BOX>:/opt/rootfs/          # test.sh cần $BR/bomb, $BR/breakout
-scp test.sh soak.sh root@<IP_BOX>:/root/
+scp test.sh soak.sh test-compat.sh root@<IP_BOX>:/root/
 
-ssh root@<IP_BOX> 'cd /root && bash test.sh'          # 195 PASS / 0 FAIL / 1 SKIP
+ssh root@<IP_BOX> 'cd /root && MC=/usr/local/bin/minicontainer bash test.sh'   # 204 case, kỳ vọng 203/0/1
+ssh root@<IP_BOX> 'cd /root && MC=/usr/local/bin/minicontainer ROOTFS=/opt/rootfs \
+  IMAGE=alpine-3.19 sh test-compat.sh'                                        # 14 case, kỳ vọng 14/0/0
 ```
 
 - Không có quyền truy cập box? Vẫn build được và chạy `test.sh` một phần bằng QEMU cho các lệnh
@@ -86,8 +99,34 @@ ssh root@<IP_BOX> 'cd /root && bash test.sh'          # 195 PASS / 0 FAIL / 1 SK
   → phải fail loudly.
 - Port < 1024 không bind được trong container (mapped root không có `CAP_NET_BIND_SERVICE`).
 - CI dùng image Docker Hub `muslcc/x86_64:<target>` (musl.cc chặn IP runner GitHub); image không có
-  `make` → gọi `gcc -static -O2 -Wall` trực tiếp; gate fail nếu binary > 300 KB
-  (mốc này chỉ để bắt nhầm glibc static 620 KB+; musl hiện ~237 KB).
+  `make` → gọi `gcc -static -O2 -Wall` trực tiếp; gate fail nếu binary > **344.064 B (336 KiB)**
+  (mốc này chỉ để bắt nhầm glibc static 620 KB+; musl hiện 329.584 B sau khi thêm TUI toàn màn hình). Đừng
+  đổi về 300.000 B (decimal) rồi để CI đỏ, và đừng cắt code chỉ để dưới gate khi chưa bàn.
+- UX CLI nằm trong CÙNG binary, không `ncurses`, không Python: `menu.c` dùng ANSI escape +
+  termios. Quy ước: không TTY thì **không** mở menu (in usage + exit 1) để CI/pipe không treo;
+  mọi thao tác trong menu phải in ra lệnh CLI tương đương; cấu hình lưu ở `/etc/minicontainer/ui.conf`
+  (`MC_UI_CONF` để test). `test.sh` P0 dựa vào `help` bắt đầu bằng `Usage:` và `wizard --help`
+  chứa `preset` — đừng đổi hai chuỗi đó.
+- Bind `-v HOST:CTR` tạo **target theo loại nguồn** (`bind_target_make`: directory → directory,
+  file/device → regular file). Trước đây luôn `mkdir_p` nên `-v file:/path` fail `Not a directory`.
+- `:ro` không dùng được bằng `MS_REMOUNT|MS_BIND|MS_RDONLY` khi bind target thuộc host root trên
+  ext4 (userns trả `EPERM`). Runtime thử legacy trước rồi fallback
+  `mount_setattr(MOUNT_ATTR_RDONLY)` (syscall 442 = asm-generic; header musl hiện đã có
+  `SYS_mount_setattr`). Cả hai fail → fail loudly, không được để writable.
+- `--device` map **container gid 0 → host gid của device** (gid_map một dòng). Hệ quả là toàn bộ
+  container mang host group đó: file tạo trong bind mount có gid ấy, và container có quyền DAC của
+  group ấy. Đây là trade-off đã chấp nhận để node `0660 root:input` dùng được; nhiều device khác
+  gid phải fail loudly.
+- Device `0600 root:root` (vd `/dev/watchdog`) **vẫn `EACCES`** qua `--device` vì uid container là
+  host 65534 và group bit = 0. Đừng "sửa" bằng cách mở uid_map; dùng node 0660 hoặc chgrp host.
+- `docker run` chỉ là lớp dịch flag rồi `exec` chính binary với `run`: `-i/-t/-it/-dit` là no-op
+  (stdio kế thừa, không cấp TTY), `--cpus` chỉ nhận `[0.01,1]` → `--cpu` phần trăm nguyên,
+  flag lạ fail loudly. Không có Docker daemon, không chạy Docker lồng.
+- **Không còn `compose` và `update`** (bỏ ở 2.2.0): đừng viết tài liệu/test mới dùng hai lệnh này;
+  nhiều service = nhiều `run -d` trên cùng bridge (tên tự có trong `/etc/hosts`). `src/verify.c`
+  giữ `verify_signature` cho `pull --sig` / `import --verify`.
+- `SYS_mount_setattr` hardcode 442 chỉ đúng với asm-generic (aarch64/arm/x86_64/i386/riscv64); code
+  có `#error` cho mips/ppc/s390/alpha/sparc.
 - Asset release tải về **mất bit `+x`** → phải `chmod +x`.
 - Signal handler của `run.c` chỉ được làm 2 việc async-signal-safe: ghi `sig_atomic_t` và `kill(child)`.
   Không `fopen`/`rmdir`/`usleep`/`cgroup_cleanup` trong handler (deadlock nếu signal đến giữa
@@ -113,21 +152,66 @@ ssh root@<IP_BOX> 'cd /root && bash test.sh'          # 195 PASS / 0 FAIL / 1 SK
 - Image thiếu `/etc/resolv.conf` làm `socket.getfqdn()` của Python chặn ~5 s trước khi `listen`
   (`HTTPServer.server_bind`), dễ bị đọc nhầm là "container không chạy".
 
+## 5b. Trạng thái chạy lại toàn bộ (2026-12-06 19:0x)
+
+- Box giờ chạy binary cuối `8e17eafb…` (337.776 B) ở `/usr/local/bin/minicontainer`; soak **Run 3**
+  chạy lại từ round 0 trên box sạch (`progress/SOAK_LIVE.md`, mục "Run 3").
+- `test.sh` trên box: **191 PASS / 0 FAIL / 1 SKIP / 192**; `test-compat.sh` 13/0/1; `test-claims.sh`
+  20/0 (C5 chỉ còn watchdog + metrics).
+- `TEST_10_SUBAGENT` (MC=/opt/mc-demo/minicontainer): **33/33 PASS**, gồm task 06 viết lại
+  (2 service trên 1 bridge, không compose).
+- `demo-cross-ship` (`MC_DIR=/opt/mc-demo`): exit 0, hai chiều CONFIRMED (x86_64 trên laptop,
+  aarch64 trên box; bundle chỉ-x86 bị từ chối đúng).
+- Hai lỗi thật do chạy lại: `-m/--memory` chưa được `run` nhận; `stop/rm/start/restart` bỏ qua id
+  thứ hai trở đi. Cả hai đã sửa + build lại.
+- **Soak Run 3 đã DỪNG theo yêu cầu ở 1 000/117 000 round** (670 s, `err=0 leak=0`, 0 dòng LEAK) —
+  chưa đủ 24 h; nếu cần bằng chứng 24 h thì chạy lại `ITER=117000` trên box sạch.
+- Dọn box: `minicontainer gc --all` (mới, xoá cả `build-cache`) + `rmi` ảnh demo + journal vacuum +
+  `drop_caches` → ổ 4.6 GB → **3.6 GB/12 GB**, store 839 MB → **66 MB**, MemAvailable 1.118 → **1.201 GB**.
+- **Đừng chạy suite nào khác song song với soak**: container của suite khác bị soak đếm là leak
+  (Run 2 dừng ở 86 200 với `leak=20` vì đúng lý do này). Muốn test thì `kill -STOP` soak trước.
+
 ## 6. Việc tiếp theo (theo thứ tự)
 
-1. Soak 24 h: `ITER=117000 bash build/soak.sh` trên box, ghi kết quả vào `progress/VERIFICATION_LOG.md`.
-   Đây là việc còn lại sau khi v2.1.0 đã release.
-2. `bash test.sh` trên box đã chạy 2026-12-05: **195 PASS / 0 FAIL / 1 SKIP / 196** (SKIP là
-   `P3.8 --emulate`). Còn lại: Ctrl-C 20 lần liền để kiểm đường dọn dẹp.
-   **Không chạy test.sh đồng thời với soak.sh** (assertion cleanup là toàn cục, sẽ FAIL oan).
-3. **v2.1.0 đã tag + release** (2026-12-05, 8 asset: 4 binary musl + test.sh + smoke-sdk.sh + install.sh + SHA256SUMS); CI `47420709696` xanh, hardware-test trên box **195 PASS / 0 FAIL / 1 SKIP / 196**; runner tự host `tvbox-s905w` đã bật. **v2.0.0 đã tag + release published** (2026-11-17, 8 asset): hardware-only đã verify
-   `/dev/watchdog` thật (reset ~2 s) + 5 reboot liên tiếp (0 leftover) + journald. Còn lại: p50,
-   6-image corpus, `nginx`+`redis` name resolution, soak 24 h. Bản `v1.5.4` tag 2026-11-12
-   (84/84, soak 6000) là mốc cuối trước đó. Lưu ý: `v1.5.3` có CI build đỏ (trùng
-   `install_filter_strict`) — dùng `v1.5.4` trở đi.
-4. Asset v2.1.0 đã build 4 arch trên CI; mới verify phần cứng thật trên aarch64/box. Asset có kèm
-   `smoke-sdk.sh` nên mỗi arch tự kiểm được `sdk` mà không cần root.
-5. Self-hosted runner aarch64 `tvbox-s905w` đã bật; hardware-test xanh trên main và tag v2.1.0.
+1. **Đã xong trên box 2026-12-06 với binary cuối `afe23800…` (321.384 B)**: `test.sh`
+   **203/0/1 của 204**, `test-compat.sh` **14/0/0**, `smoke-docker.sh` **23/0**, `smoke-ui.sh`
+   **10/0**, `smoke-sdk.sh` **11/0**, và bộ **`TEST_10_SUBAGENT`** (10 kịch bản thật, hai chiều)
+   **33/33 check**. Số chi tiết ở `progress/VERIFICATION_LOG.md` mục cuối.
+1b. **Bộ kiểm công dụng** `build/test-claims.sh` (26 check: C1 kích thước image, C2 10 container có 2
+   cái quá tải, C3 publish port, C5 watchdog + metrics) chạy trên box: **26/0** với binary
+   `33797d7b…` — số đo ở `progress/CLAIMS-2026-12-06.md`. Bản này **chưa deploy** (soak đang chạy trên
+   `afe23800…`); sau khi soak xong deploy `33797d7b…` rồi chạy lại `test.sh` + `test-claims.sh`.
+   Lỗi tìm ra và đã sửa: `save` hỏng với image do `build` tạo (thiếu `config.json`), `check` còn in `THIEU`.
+1d. **UI mới (2026-12-06):** `menu` là TUI toàn màn hình (không ncurses) — header có status, body lấp
+   đầy, footer 2 dòng; thứ tự: Containers, Create a container, Run, Images, Settings, Doctor, Ship,
+   Update, Help, Quit. Compose và OTA A/B **đã xoá khỏi binary** (menu lẫn CLI). Entry 1 khi chưa có
+   container chỉ hiện 4 lối đi an toàn (không mở menu hành động rỗng); chọn container → màn cấu hình
+   read-only rồi `Actions` **lọc theo trạng thái** (STOPPED chỉ Start, RUNNING mới có stats/stop/restart/exec/cp).
+   `MC_STATE_BASE` cho phép test UI mà không cần root. Entry 4 có **catalog** (`catalog/apps.json`,
+   cache ở `/var/lib/minicontainer/catalog.json`, `MC_CATALOG_URL`/`MC_CATALOG_FILE` để test offline).
+   Entry 7 **Ship** chỉ đóng gói thành một file `.tar.gz` (pack / pack cho arch khác / unpack / trong
+   file có gì) — không có scp, không upload; người dùng tự chuyển file. Form dùng
+   `left/right` để chỉnh, text dùng `Enter`. `smoke-ui.sh` **10/0** trên bản x86; gate CI nâng lên
+   **344.064 B (336 KiB)** vì TUI toàn màn hình (aarch64 329.584 B sau khi xoá compose/update).
+1c. Laptop (x86_64, không root): `cd build && make CC=cc && install -m755 minicontainer ~/.local/bin/`;
+   `check` sẽ báo `root MISSING` (cần sudo để chạy container). Không cần root: `smoke-docker` 23/0,
+   `smoke-ui` 10/0, `smoke-sdk` 11/0.
+
+2. Soak 24 h **đã khởi động lại** bằng binary cuối: `ITER=117000` trên box, log `/root/soak-220.log`,
+   dòng live do poller 2 phút ghi vào `progress/SOAK_LIVE.md`. Đọc kết quả cuối (`loi=0`, `leak=0`,
+   `SOAK OK`) rồi điền vào mục 0k. **Không chạy test.sh đồng thời với soak.sh** (assertion cleanup là
+   toàn cục, sẽ FAIL oan).
+3. Ctrl-C 20 lần liền để kiểm đường dọn dẹp cgroup/mount (sau khi soak xong).
+4. Chạy `bash local-test.sh` trên x86_64 đầy đủ (hiện chỉ có build + `smoke-docker.sh` + `smoke-sdk.sh`).
+5. Commit/tag `v2.2.0` **chỉ sau khi user xác nhận**; stage theo tên file, không `git add -A`.
+
+Việc còn mở: với `--cpu=20` trên kernel này, container ở trong `accept()` blocking giữ quota 20 % CPU và
+service không reachable (vòng `select()` thì bình thường) — cần đo lại bằng cgroup tay ngoài runtime
+trước khi kết luận là lỗi của minicontainer.
+
+Hạ tầng box: `/usr/local/bin/minicontainer` = 2.2.0 (`afe23800…`, 321.384 B), bản cũ giữ ở
+`/usr/local/bin/minicontainer-2.1.0`; trên box còn Docker/containerd + runner `tvbox-s905w` đang chạy
+(2 container `portainer`, `samba`) — matrix v2.2.0 vẫn xanh khi chúng bật.
 
 Đã xong 2026-11-17: stranger install test (container sạch, 22 s + curl 200 qua bridge), docs sync
 (README quickstart bước 5 + nginx recipe, COMPAT limits, CHANGELOG, VERIFICATION_LOG), tag `v2.0.0`

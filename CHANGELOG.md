@@ -3,21 +3,163 @@
 All measured numbers refer to the environment recorded in
 [progress/VERIFICATION_LOG.md](progress/VERIFICATION_LOG.md). Hardware-only claims are marked.
 
-## Unreleased — guided wizard
+## 2.2.0 — 2026-12-07
+
+Device passthrough và một lớp `docker run` quen thuộc, vẫn là một binary tĩnh duy nhất và
+không có daemon (không phải Docker-in-Docker).
 
 ### Added
 
+- **UX CLI mới**: `minicontainer` (không tham số, trên TTY) mở **menu toàn màn hình** kiểu
+  menuconfig — mũi tên/hjkl/`1-9`/Enter/`q`, dải phím ở đáy, gồm Container (ps/logs/stop/restart/rm/exec),
+  Image (list/pull/rmi/đặt mặc định), Cấu hình mặc định, Kiểm tra hệ thống, OTA, Compose, Trợ giúp.
+  Không `ncurses`, không Python — ANSI + termios trong cùng binary; không TTY thì không mở menu.
+- `minicontainer setup [--yes]`: một lệnh cho lần đầu — `check` trước, ghi `/etc/minicontainer/ui.conf`,
+  pull image nền nếu kho rỗng, in 3 lệnh tiếp theo. Cấu hình (image/name/ram/cpu/net/ports/volume/detach)
+  được lưu lại và đọc ở menu; `MC_UI_CONF` để đổi đường dẫn.
+- `minicontainer help` nhóm theo Bắt đầu/Container/Image/Vận hành; thêm `help menu`.
+- `build/smoke-ui.sh` (10 check, test menu qua pty `script`) chạy trong CI cùng `smoke-sdk.sh`/`smoke-docker.sh`.
+- **Toàn bộ output của binary, `test.sh` (186 case), `smoke-*.sh`, `soak.sh` và `demo.sh` chuyển sang
+  tiếng Anh** (trước đây là tiếng Việt không dấu) — log, help, menu, thông báo lỗi, tên case test.
+  `help run` giờ mở đầu bằng `Examples:` (test P0 đã cập nhật theo).
+- `demo-cross-ship/demo.sh`: một cửa vào cho 4 demo + kiểm tra điều kiện, chọn bằng mũi tên.
 - `minicontainer wizard`: menu 7 bước (image, tên, RAM, CPU, mạng, volume, lệnh) với giá trị
   mặc định; tự pull image còn thiếu, in lệnh `run` tương đương và chạy ngay nếu xác nhận.
   Gõ `minicontainer` trên TTY cũng mở wizard.
-- `minicontainer help [command]`, `help run`, `help wizard`; `run --help` in ví dụ ngắn thay vì
-  toàn bộ usage.
+- `minicontainer help [command]`, `help run`, `help wizard`, `help docker`; `run --help` in ví dụ
+  ngắn thay vì toàn bộ usage.
+- `--device=SRC[:DST[:rwm]]` cho char/block device: kiểm tra SRC đúng loại, tạo target là file,
+  và map container gid 0 sang host gid của device để node `0660 root:input` dùng được mà không
+  `chmod` host. Nhiều device khác host gid bị từ chối thay vì map sai.
+- `minicontainer docker run` — facade dịch flag Docker rồi `exec` chính binary với `run`:
+  `--name --device -e/--env -v/--volume --mount -w/--workdir -u/--user -p/--publish
+  --network=host|none|bridge --rm --init --read-only --restart --entrypoint --memory/-m --cpus
+  --hostname -d/--detach --dry-run`. Flag lạ fail loudly; không khởi động Docker daemon.
+  `-i`/`-t`/`-it`/`-dit` là no-op (stdio kế thừa, không cấp TTY).
+- `build/test-compat.sh` (root + `/dev` thật: `--device`, bind file, `:ro`, gid, facade) và
+  `build/smoke-docker.sh` (23 check dịch flag, không cần root/image) — cả hai có trong asset
+  release; `smoke-docker.sh` chạy trên mọi push/PR.
+
+### Changed (menu → TUI toàn màn hình, 2026-12-06)
+
+- **Menu thành TUI toàn màn hình** (không ncurses): header có version + số container/image, khung
+  kẻ full chiều rộng, body lấp đầy màn hình, dòng gợi ý + dòng phím ở 2 dòng cuối. Footer ngắn:
+  `up/down - select    enter - choose    esc - quit`; form có
+  `up/down - field   left/right - change   enter - edit   esc - back`. Esc = lùi/thoát, Ctrl-C thoát,
+  `q` vẫn dùng được (không quảng cáo), `1-9` nhảy trực tiếp, `j/k/h/l` như phím mũi tên.
+- **Cấu trúc lại menu theo việc người dùng làm**: 1 Containers (quản lý kho: list, logs, stats,
+  inspect, start, stop, restart, rm, exec, cp, xoá container đã dừng, gc), 2 Create a container
+  (form: image/name/ram/cpu/network/ports/volume/command/detach, `left/right` chỉnh, `Create` chạy),
+  3 Run (settings đã lưu), 4 Images (pull/rmi/đặt mặc định/save/load/build), 5 Settings (cùng form,
+  chỉ lưu default), 6 Doctor (7 bài kiểm tra có tên + "Run all"), 7 Ship (export theo kiến trúc,
+  import bundle, save/load tar, sha256, hướng dẫn scp), 8 Update minicontainer (hỏi GitHub release
+  mới nhất, **không đụng container/image**), 9 Help (Keys/layout, từng entry, CLI commands, docs).
+- Bỏ khỏi menu: **Compose** và **Update/OTA A/B**. Mô tả từng mục chuyển vào Help, không chiếm chỗ
+  trên màn hình chính. Mục 1 (Containers) khi chưa có container **không mở menu hành động** nữa mà
+  hiện màn hình rỗng với 4 lối đi an toàn; chọn một container giờ mở **màn cấu hình read-only**
+  (name/state/pid/image/network/ip/ram/cpu/pids/restart/hostname) rồi mới tới `Actions`, và danh sách
+  hành động **co theo trạng thái** (chỉ Start khi STOPPED; Stats/Stop/Restart/exec/cp khi RUNNING).
+- Gate CI **327.680 B (320 KiB) → 344.064 B (336 KiB)** cho TUI; aarch64 musl hiện **329.584 B**,
+  0 warning, vẫn thấp hơn ~2× glibc static.
+
+- **Image catalog (menu → Images → Browse the catalog)**: `catalog/apps.json` (12 app sẵn dùng),
+  màn duyệt có tên/image/dung lượng/mô tả, đánh dấu `(installed)`, `Pull` rồi cấu hình container
+  ngay; cache `/var/lib/minicontainer/catalog.json` nên lần sau chạy offline; `MC_CATALOG_URL` /
+  `MC_CATALOG_FILE` để đổi nguồn (dùng cho test, không cần mạng). Màn Images giờ có 4 lối:
+  catalog, pull theo ref, quản lý kho (default/save/remove), build từ Dockerfile; kho rỗng thì
+  hiện trang hướng dẫn thay vì danh sách trống.
+
+- **Ship viết lại theo đúng nghĩa "một file"**: 4 lối — Pack một image thành **một** file
+  `.tar.gz`, Pack cho kiến trúc CPU khác, Unpack file về máy này, và trang "trong file có gì".
+  Bỏ hẳn các mục save/load tar, `sha256sum`, hướng dẫn scp — người dùng tự chuyển file. Sau khi pack
+  hiện ngay file/thời lượng/sha256 + câu "đưa file này cho máy kia rồi Ship -> Unpack". File tự chứa
+  `manifest.json` + `image.tar`, không upload, không dùng mạng.
+
+### Removed
+
+- **`minicontainer update ...` (A/B rootfs slots, health gate, rollback, `diff`/`patch`)**: bỏ hẳn
+  (không chỉ ẩn trong menu). Thiết bị chạy một image; thứ đáng cập nhật là binary ~330 KB, việc đó do
+  `install.sh` và mục **Update** trong menu làm. Xoá `src/update.c` (596 dòng) + 11 case `P4.*` trong
+  `test.sh`; `verify_signature` (minisign Ed25519) chuyển sang `src/verify.c` để `pull --sig` /
+  `import --verify` vẫn kiểm chữ ký.
+- **`minicontainer compose`** (YAML subset, tối đa 16 service): bỏ hẳn cùng `src/compose.c` + 3 case
+  `P4.5`. Nhiều service = nhiều `run -d` trên cùng bridge (mỗi container có tên trong `/etc/hosts`);
+  `docker compose` vẫn dùng được nếu máy đã có Docker. `recipes/gateway` và task 06 của
+  `TEST_10_SUBAGENT` viết lại theo cách này.
+- Gọi hai lệnh đã bỏ giờ trả lỗi rõ ràng kèm 3 lối thay thế, không rơi vào `run` rồi báo `--rootfs`.
+
+### Added
+
+- **`minicontainer gc --all`**: dọn cả `build-cache` (bản sao build context, trên box thật đã lên tới
+  **604 MB**) chứ không chỉ state dir/cgroup chết; in số entry và số MB giải phóng.
+  `gc --all --dry-run` xem trước. Đo trên box: 839 MB → 66 MB store, ổ 4.6 GB → 3.6 GB.
+
+### Fixed
+
+- **`run -m 32M` / `--memory=32M`** (Docker spelling) bị từ chối `unrecognized option: m`, dù
+  `-m` đã có trong bản facade. `run` giờ nhận `-m`, `--memory` như alias của `--ram` (tìm ra khi
+  chạy lại TEST_10 với binary mới).
+- **`stop a b c` / `rm -f a b c` / `start a b c` / `restart a b c`** chỉ xử lý id đầu tiên, các id
+  sau bị bỏ qua im lặng → container thứ hai còn chạy (`test.sh` không bắt được vì chỉ dùng 1 id).
+  Giờ nhận nhiều id như Docker, trả mã lỗi nếu bất kỳ id nào hỏng.
+- `test.sh`: default `MC` là đường dẫn tuyệt đối `/usr/local/bin/minicontainer` (trước đó
+  `minicontainer` trần nên chạy từ `/root` báo `THIEU: minicontainer`), thông báo `THIEU` → `MISSING`,
+  dòng tổng kết `KET QUA` → `RESULT`. `test-compat.sh` và `soak.sh` cũng dùng default tuyệt đối.
+
+- `-v HOST_FILE:CTR_FILE` tạo target là **file** thay vì thư mục (trước đây `Not a directory`).
+- Bind `:ro` được enforce thật: thử legacy remount trước, fallback
+  `mount_setattr(MOUNT_ATTR_RDONLY)` khi userns từ chối; cả hai fail thì runtime fail loudly
+  thay vì để writable.
+- `docker run --cpus=0.001` không còn dịch thành `--cpu 0` (giá trị `run` từ chối); dưới 1%
+  giờ báo lỗi rõ ràng, `--cpus=0.5` → `--cpu 50`.
+- `docker run -it` / `-dit` được chấp nhận như no-op (stdio được kế thừa, không cấp TTY) thay vì
+  bị coi là flag lạ.
+- `--device` in cùng một thông báo `--device source '<path>' is not a char/block device` ở cả
+  lúc parse CLI và lúc chuẩn bị rootfs (đường `start` replay).
+- **Build cache không còn tráo file giữa hai image** (phát hiện bởi `TEST_10_SUBAGENT` task 03):
+  cache `RUN` trước đây chỉ khoá theo chuỗi lệnh, nên hai Dockerfile `COPY` file khác nhau mà `RUN`
+  giống nhau thì lớp cache của image trước được replay đè lên file vừa copy (image `t03db:1` chứa
+  `app.py` của task 02). Nay khoá cache gộp **dấu vân tay nội dung context** (`ctx_fingerprint()`);
+  cache cũ phải xoá một lần: `rm -rf /var/lib/minicontainer/build-cache`.
+- **Builder không ghi đè `/etc/resolv.conf` của image nữa** (task 09): trước đây file DNS của host
+  được `cp` vào rootfs cho bước `RUN` và ở lại trong image; nay chỉ **bind-mount trong thời gian
+  `RUN`**, image giữ đúng file Dockerfile đã `COPY`.
+- **`-p/--publish` không còn im lặng vô tác dụng với `--net=host`** (task 01/02): DNAT trỏ tới địa
+  chỉ chỉ tồn tại trong netns bridge. Nay là lỗi rõ ràng, nói thiếu `--net=bridge`.
+- **`pull --platform=linux/aarch64`** được chấp nhận như `linux/arm64` (chuẩn hoá
+  `aarch64|arm64|arm64/v8`, `x86_64|amd64`, `armv7l|arm`, `i386|386`) — trước đây chỉ nhận tên OCI.
+- **`/etc/hosts` của container bridge có entry cho chính nó** (task 09): `socket.getfqdn()` của
+  Python (gọi trong `HTTPServer.server_bind`) trước đây phải hỏi DNS 2 lần × 5 s vì không có entry,
+  service Python mất ~13–20 s mới listen; nay hosts mở đầu bằng IP + tên + hostname của container.
+- **`minicontainer save` không còn hỏng với image do `build` tạo** (phát hiện bởi
+  `build/test-claims.sh` C1): `build` chưa từng ghi `config.json` mà `save` lại băm file đó nên mọi
+  image build tại chỗ đều `save` lỗi. Nay `build` ghi config OCI-style
+  (`architecture/os/config.Env/config.Cmd`) — nhờ vậy `save → load → run` giữ được CMD — và `img_save`
+  tự tạo bản tối thiểu cho image cũ.
+- `check` in `MISSING` thay cho `THIEU` khi thiếu điều kiện bắt buộc (nốt chuỗi tiếng Việt cuối cùng
+  trong output).
+- Còn 9 chuỗi tiếng Việt sót trong `menu.c`, `multiarch.c`, `preflight.c`, `registry.c`,
+  `systemd.c`, `wizard.c` và toàn bộ narration của `demo-cross-ship/demo-cross-ship.sh`,
+  `build/release.sh`, `smoke-sdk.sh`, `soak.sh`, `bench.sh`, `test.sh` — đã chuyển hết sang tiếng Anh.
 
 ### Changed
 
 - `minicontainer run` không tham số in hướng dẫn `run` thay vì rơi vào lỗi rootfs.
-- Makefile dùng `-flto=auto`; binary aarch64 musl còn **296.736 B**, vẫn dưới gate 300.000 B.
-- Test matrix thêm case `P0 help/wizard --help` (196 case).
+- Makefile dùng `-flto=auto`; binary aarch64 musl **317.216 B**. Gate CI: 300.000 B (decimal) →
+  **307.200 B (300 KiB)** → **327.680 B (320 KiB)** ở v2.2.0, rồi **344.064 B (336 KiB)** khi menu
+  thành TUI toàn màn hình;
+  vẫn thấp hơn ~2× so với bản glibc static (~620 KB+).
+- `test.sh` **204 case**, `test-compat.sh` **14 case**; đo thật trên S905W (2026-12-06): **203/0/1** và
+  **14/0/0**, `run /bin/true` **58–68 ms** so với **1770 ms** của `docker run` trên cùng board, không để
+  rác, và matrix chạy được khi Docker + 2 container của nó đang bật.
+- `bind_target_in_root`/`bind_target_in_child` gộp thành một helper; `mount_setattr` dùng
+  `struct mount_attr` của kernel header khi có, với guard arch cho syscall number.
+
+### Known limits
+
+- `--device` chỉ map một host gid và không có device-cgroup allowlist; device `0600 root:root`
+  vẫn `EACCES` vì uid container là host 65534.
+- `compose` bỏ qua key lạ (`devices:` chưa hỗ trợ); facade không phải Docker engine.
 
 ## 2.1.0 — 2026-12-05
 

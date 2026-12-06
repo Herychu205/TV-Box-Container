@@ -24,6 +24,15 @@ jobs:
       - name: sdk init/pack (11 check, khong can root)
         run: bash build/smoke-sdk.sh
 
+      # Facade `docker run` chi dich flag: khong can root, khong can image,
+      # khong chay container. Test that (device/root) nam trong test-compat.sh.
+      - name: docker facade dry-run (khong can root)
+        run: MC=build/minicontainer sh build/smoke-docker.sh
+
+      # Lop UX CLI: help nhom, menu tuong tac (qua pty), setup lan dau.
+      - name: CLI/UX menu + setup (khong can root)
+        run: MC=build/minicontainer sh build/smoke-ui.sh
+
       - name: install.sh smoke (fake local release)
         run: |
           mkdir -p /tmp/mc-rel /tmp/mc-stage
@@ -85,6 +94,15 @@ jobs:
           minicontainer --version
           bash build/test.sh
 
+      # Lop --device/file-bind/facade can root + /dev thuc. Case nao thieu
+      # (khong co event0, khong co image) tu SKIP chu khong FAIL oan.
+      - name: Chay test-compat.sh tren TV Box (--device/file bind/facade)
+        run: |
+          export PATH=/usr/local/bin:$PATH
+          MC=/usr/local/bin/minicontainer ROOTFS=/opt/rootfs \
+            IMAGE="${MC_COMPAT_IMAGE:-alpine-3.19}" \
+            sh build/test-compat.sh
+
   build:
     runs-on: ubuntu-24.04
     strategy:
@@ -120,10 +138,13 @@ jobs:
         run: |
           file build/minicontainer
           size=$(stat -c '%s' build/minicontainer)
-          # A glibc-static build of this code is 600KB+; anything over 300KB
-          # means the wrong libc slipped in.
-          if [ "$size" -gt 300000 ]; then
-            echo "minicontainer is $size bytes - expected a musl static build under 300000" >&2
+          # A glibc-static build of this code is 600KB+; anything over 336 KiB
+          # (344064 bytes) means the wrong libc slipped in. v2.2.0 raised the
+          # ceiling from 300 KiB to 320 KiB for the interactive menu, and to
+          # 336 KiB for the full-screen TUI (menu screens + forms + help pages);
+          # `setup`) - still ~2x below any glibc static build.
+          if [ "$size" -gt 344064 ]; then
+            echo "minicontainer is $size bytes - expected a musl static build under 344064 (336 KiB)" >&2
             exit 1
           fi
 
@@ -131,9 +152,9 @@ jobs:
         run: |
           mkdir -p dist
           cp build/minicontainer dist/minicontainer-linux-${{ matrix.arch }}
-          cp build/test.sh dist/test.sh
-          cp build/smoke-sdk.sh dist/smoke-sdk.sh
-          chmod +x dist/minicontainer-linux-${{ matrix.arch }} dist/smoke-sdk.sh
+          cp build/test.sh build/test-compat.sh dist/
+          cp build/smoke-sdk.sh build/smoke-docker.sh build/smoke-ui.sh dist/
+          chmod +x dist/minicontainer-linux-${{ matrix.arch }} dist/smoke-sdk.sh dist/smoke-docker.sh dist/smoke-ui.sh
           file dist/minicontainer-linux-${{ matrix.arch }}
           stat -c '%n %s bytes' dist/minicontainer-linux-${{ matrix.arch }}
 
@@ -164,7 +185,7 @@ jobs:
       - name: Checksums
         run: |
           cd dist
-          sha256sum minicontainer-linux-* test.sh smoke-sdk.sh install.sh > SHA256SUMS.txt
+          sha256sum minicontainer-linux-* test.sh test-compat.sh smoke-sdk.sh smoke-docker.sh smoke-ui.sh install.sh > SHA256SUMS.txt
           cat SHA256SUMS.txt
 
       - name: Create GitHub Release
@@ -173,6 +194,9 @@ jobs:
           files: |
             dist/minicontainer-linux-*
             dist/test.sh
+            dist/test-compat.sh
             dist/smoke-sdk.sh
+            dist/smoke-docker.sh
+            dist/smoke-ui.sh
             dist/install.sh
             dist/SHA256SUMS.txt

@@ -7,6 +7,37 @@ Mọi lệnh chạy **trên box** đều cần `root` (namespaces + cgroup + mou
 
 ---
 
+## 0. Bắt đầu trong 2 lệnh (menu kiểu menuconfig)
+
+```bash
+minicontainer setup     # kiểm máy (kernel/userns/cgroup/iptables/xattr), ghi cấu hình, pull image đầu
+minicontainer           # menu toàn màn hình
+```
+
+- `setup` chạy `check` trước; nếu máy thiếu điều kiện bắt buộc thì exit != 0 và in rõ thiếu gì.
+  Nó ghi mặc định vào `/etc/minicontainer/ui.conf` (`MC_UI_CONF` để đổi) và, nếu kho image rỗng,
+  hỏi pull một image nền (mặc định `alpine-3.19`). `setup --yes` dùng cho script/CI (không hỏi).
+- `minicontainer` không tham số trên TTY mở **menu** (nhãn tiếng Anh, toàn bộ output của binary là
+  tiếng Anh): `Run a container (saved settings)`, `Wizard: create a container (7 steps)`,
+  `Containers (ps/logs/stop/rm/exec)`, `Images (list/pull/rmi)`, `Settings (...)`,
+  `Containers`, `Create a container`, `Run`, `Images`, `Settings`, `Doctor`, `Ship`, `Update`, `Help`, `Quit`.
+- Phím: `↑↓` hoặc `j/k`, `Enter` chọn, `1-9` phím tắt, `q` quay lại/thoát. Mọi màn hình có dải phím ở đáy
+  (`Up/Down select | Enter open | q back`).
+- Trước khi chạy, menu in đúng lệnh CLI tương đương (`run -d --name=… --image=… --ram=…`), sau khi
+  chạy in `[exit N]`. `Cấu hình mặc định` lưu `image/name/ram/cpu/net/ports/volume/detach`, nên lần
+  sau chỉ cần `minicontainer` rồi Enter.
+- Không có TTY (CI, `ssh` không `-t`, pipe): menu **không** mở — in usage theo nhóm và exit 1, nên
+  script không bị treo. `minicontainer menu` cũng từ chối mềm như vậy.
+
+Nếu không muốn menu, mọi thứ vẫn là CLI thường:
+
+```bash
+minicontainer run --image=alpine-3.19 --ram=64M --cpu=50 /bin/sh -c 'echo hi'
+minicontainer ps; minicontainer logs -f <id>; minicontainer stop <id>
+```
+
+---
+
 ## 1. Yêu cầu môi trường
 
 | Thành phần | Yêu cầu |
@@ -43,6 +74,7 @@ make                 # -> build/minicontainer (musl static, aarch64)
 make clean && make   # build sạch
 make tools           # build bomb + breakout (công cụ test)
 bash smoke-sdk.sh     # 11 check sdk init/pack — không cần root, không cần box
+bash smoke-docker.sh  # 23 check dịch flag `docker run` — không cần root/image
 ```
 
 `make` mặc định dùng `buildroot/output/host/bin/aarch64-buildroot-linux-musl-gcc` (biến `TOOLCHAIN`).
@@ -74,7 +106,9 @@ stat -c '%n %s bytes' minicontainer
 ```
 
 Thay tag bằng `x86_64-linux-musl`, `armv7l-linux-musleabihf`, `riscv64-linux-musl` khi cần.
-Gate CI: binary > 300 KB bị coi là hồi quy (thường là lẫn glibc) và build fail.
+Gate CI: binary > **336 KiB (344.064 B)** bị coi là hồi quy (thường là lẫn glibc) và build fail.
+Mốc này nâng từ 300 KiB lên 320 KiB ở v2.2.0 (menu), rồi 336 KiB khi menu thành TUI toàn màn hình;
+binary hiện tại 329.584 B, vẫn thấp hơn ~2× so với bất kỳ bản glibc static nào.
 
 ### 2.3. Build + kiểm thử bằng QEMU (cho kiến trúc không có board thật)
 
@@ -224,6 +258,70 @@ minicontainer run --ram=64M --cpu=20 --pids=64 --io=1M --disk=100M \
 SIZE nhận hậu tố `K`/`M`/`G` (nhị phân). Giá trị sai (`--ram=abc`, `--cpu=200`) bị từ chối ngay với exit ≠ 0.
 Flag nhận cả hai dạng `--ram 30M` và `--ram=30M`.
 
+#### 5.1.1. `--device` và bind file
+
+`-v HOST:CTR` nhận cả thư mục và file thường. Với file, runtime tạo **file** làm mount target
+(không còn lỗi `Not a directory`); file nguồn phải nằm trong thư mục mà mapped root (host uid
+65534) đi qua được — thư mục 0700 sẽ báo lỗi `EACCES` rõ ràng.
+
+`--device=SRC[:DST[:rwm]]` dành cho char/block device:
+
+```bash
+# DST mặc định = SRC; rwm mặc định
+minicontainer run --rootfs=/opt/rootfs \
+  --device=/dev/input/event0:/dev/input/event0 \
+  /bin/sh -c 'test -c /dev/input/event0 && test -r /dev/input/event0'
+
+# driver IR thật trong container
+minicontainer run --rootfs=/tmp/ir-rootfs \
+  --device=/dev/input/event0:/dev/input/event0 \
+  /bin/ird --probe --device /dev/input/event0
+```
+
+- Runtime kiểm tra `SRC` là char/block device, tạo target dạng file, rồi bind mount.
+- Userns chỉ có một gid: container gid 0 được map sang **host gid của device**, nên node
+  `0660 root:input` dùng được mà không `chmod` host. Nhiều `--device` khác gid sẽ fail loudly.
+- Hệ quả của map gid đó (đã kiểm bằng test): **cả container** chạy với gid 0 = host gid của device,
+  nên file container tạo trong thư mục bind mang gid đó, và container có quyền DAC của host group
+  ấy trên path nó nhìn thấy. `test.sh`/`test-compat.sh` kiểm bằng `stat -c %g`.
+- Node **`0600 root:root`** (vd `/dev/watchdog`) **không dùng được** qua `--device`: uid container
+  là host 65534 nên cả owner bit và group bit đều không khớp → `EACCES`. Dùng node `0660`, hoặc
+  `chgrp`/`chmod` trên host, hoặc để `minicontainer watchdog` (chạy trên host) lo phần đó.
+- `r` mà không có `w` → bind mount read-only; `m` được chấp nhận nhưng **không** cấp quyền `mknod`.
+  Lưu ý: đây là read-only ở lớp mount, **không** phải device-cgroup; một số char device vẫn nhận
+  write ở mức driver. Không dùng `:r` như biện pháp chặn ghi thiết bị.
+- Không có device-cgroup allowlist; quyền DAC của host vẫn là lớp bảo vệ cuối.
+
+#### 5.1.2. `docker` facade (UX, không phải Docker)
+
+Lớp chuyển đổi nhỏ, dịch flag quen thuộc rồi `exec` chính binary này với `run`:
+
+```bash
+# chạy thật
+minicontainer docker run --rm --device=/dev/null --entrypoint=/bin/sh \
+  alpine-3.19 -c 'test -c /dev/null && echo ok'
+
+# xem lệnh đã dịch, không chạy
+minicontainer docker run --dry-run --rm --name=ir \
+  --device=/dev/input/event0 --entrypoint=/bin/ird \
+  alpine-3.19 --probe --device /dev/input/event0
+```
+
+Hỗ trợ: `--name`, `--device`, `-e/--env`, `-v/--volume`, `--mount` (bind),
+`-w/--workdir`, `-u/--user`, `-p/--publish`, `--network=host|none|bridge`, `--rm`,
+`--init`, `--read-only`, `--restart`, `--entrypoint`, `--memory`/`-m` (→ `--ram`),
+`--cpus` ((0,1] → `--cpu` phần trăm nguyên; dưới 1% bị từ chối thay vì làm tròn thành 0),
+`--hostname`, `-d/--detach`, `--dry-run`. Flag lạ **fail loudly**, không bị bỏ im lặng.
+`-i`/`-t`/`-it`/`-dit` được chấp nhận như **no-op** (stdio được kế thừa, runtime không cấp TTY)
+để lệnh quen tay không bị chặn. Đây không phải Docker engine, không chạy Docker daemon và không
+chạy minicontainer lồng trong Docker.
+
+Giới hạn semantic: image loader gộp `Entrypoint` + `Cmd` thành một argv, nên khi truyền
+command trực tiếp, command đó thay thế argv của image (Docker thì nối vào Entrypoint).
+Dùng `--entrypoint` + command nếu cần hình dạng override rõ ràng; `--entrypoint=` (rỗng) chỉ in
+cảnh báo vì facade không xoá được entrypoint của image. Không truyền `--network`
+thì giữ default native (`host`), không phải default `bridge` của Docker; muốn bridge phải ghi rõ.
+
 ### 5.2. `run -d` (detached)
 
 ```bash
@@ -266,7 +364,39 @@ minicontainer rm -f broker             # dừng (nếu cần) + xoá
 Sau `stop`/`rm` mong đợi: không còn `/sys/fs/cgroup/minicontainer-*`, không còn `/run/minicontainer/<id>`,
 không còn veth `mcv*`/`mcc*`, không còn mount dưới rootfs. Nếu còn → dấu hiệu leak, chạy `soak.sh` (§7).
 
-### 5.6. `--net` chi tiết
+### 5.5b Catalog (menu → Images → Browse the catalog)
+
+`catalog/apps.json` trong repo là danh sách image sẵn dùng (name/image/arch/size/desc). Menu tải một
+lần, cache ở `/var/lib/minicontainer/catalog.json` (hoặc `~/.cache/minicontainer/catalog.json` nếu
+không ghi được), lần sau đọc cache nên dùng được offline. Chọn một app → xem chi tiết → `Pull` →
+có thể cấu hình container ngay với image đó.
+
+- `MC_CATALOG_URL=<url>`: lấy file JSON từ chỗ khác.
+- `MC_CATALOG_FILE=<path>`: dùng file local, không gọi mạng (dùng cho test).
+
+## 5.5c Ship (menu → Ship)
+
+Ship chỉ làm một việc: **đóng gói thành một file** để bạn tự chuyển cho máy khác.
+
+```
+ 1  Pack an image into one file  (single .tar.gz)
+ 2  Pack it for another CPU architecture
+ 3  Unpack a file onto this machine
+ 4  What is inside the file?
+```
+
+- Pack → chọn image + đường dẫn (mặc định `~/ship-<image>-<YYYYMMDD>.tar.gz`); xong hiện file,
+  dung lượng, sha256. Bên trong: `manifest.json` (name/arch/size/sha256) + `image.tar` (config, env,
+  argv, rootfs) — đủ để máy kia chạy, không cần registry/Docker/mạng.
+- Pack cho kiến trúc khác: app được áp lại lên base của kiến trúc đích, không cần qemu hai bên
+  (`export --arch=…`).
+- Unpack: `import` file, in ra tên image và lệnh `run`.
+- File bị cắt/sửa trên đường đi sẽ bị từ chối (sha256 của `image.tar` được kiểm).
+
+Lệnh tương ứng: `minicontainer export IMAGE -o FILE[.tar.gz]`, `export --arch=aarch64 …`,
+`minicontainer import FILE`.
+
+## 5.6. `--net` chi tiết
 
 | Mode | Hành vi | Dùng khi |
 |---|---|---|
@@ -277,8 +407,14 @@ không còn veth `mcv*`/`mcc*`, không còn mount dưới rootfs. Nếu còn →
 `bridge`: tạo `veth` cặp `mcv<pid>`/`mcc<pid>`; phía host dùng `ip` (iproute2) để gắn vào `mcbr0`,
 phía container cấu hình bằng ioctl (rootfs không cần `ip`). IP dẫn xuất từ PID host
 (`10.88.<pid/256>.<pid%256>`) và ghi tại `/run/minicontainer/<id>/ip`. Host tự bật `ip_forward` và thêm
-NAT masquerade để container ra Internet; `/etc/resolv.conf` được ghi mặc định `8.8.8.8`/`1.1.1.1`
-(trừ `--read-only` thì giữ file có sẵn). Port mapping bằng `--publish`/`-p HOST:CONTAINER` (TCP, DNAT).
+NAT masquerade để container ra Internet.
+
+`/etc/resolv.conf` của container **giữ nguyên file image đã có** (v2.2.0 không ghi đè nữa); nếu image
+không có nameserver thì runtime cảnh báo `bridge DNS not configured`. `/etc/hosts` do bridge sinh ra
+mở đầu bằng **IP + tên + hostname của chính container**, nên `getfqdn()`/`hostname -f` trả lời ngay
+(không có entry này, service Python mất 13–20 s mới listen vì musl hỏi DNS 2 lần × 5 s). Port mapping
+bằng `--publish`/`-p HOST:CONTAINER` (TCP, DNAT) và **bắt buộc `--net=bridge`** — `-p` với `--net=host`
+bị từ chối vì không có địa chỉ container để chuyển tiếp.
 
 ```bash
 # container ra Internet + host publish port 8080 -> container 80
@@ -464,7 +600,14 @@ trước khi kết luận box hỏng.
 
 ```bash
 # trên box, trong thư mục chứa test.sh
-bash test.sh                      # 84 case, exit != 0 nếu có FAIL
+bash test.sh                      # full matrix (204 case), exit != 0 nếu có FAIL
+
+# test riêng cho --device, bind file và docker facade (không chạy Docker lồng)
+MC=/usr/local/bin/minicontainer ROOTFS=/opt/rootfs IMAGE=alpine-3.19 \
+  IR_ROOTFS=/tmp/ir-rootfs bash test-compat.sh   # 14 case
+
+# không cần root/image: chỉ kiểm phần dịch flag của facade (23 check)
+MC=build/minicontainer bash smoke-docker.sh
 
 bash soak.sh                      # 100 vòng mặc định
 ITER=1000 bash soak.sh            # dài hơn
@@ -475,6 +618,8 @@ bash bench.sh                     # độ trễ p50/p95/p99 vs Docker, RAM, CPU
 
 # không cần root, không cần box: 11 check cho sdk init/pack (chạy trên laptop)
 bash smoke-sdk.sh                 # hoặc: bash build/smoke-sdk.sh [đường-dẫn-binary]
+bash smoke-docker.sh              # 23 check dịch flag facade (không cần root/image)
+bash smoke-ui.sh                  # 10 check help/menu/setup (menu test qua pty)
 ```
 
 `soak.sh` luân phiên 6 kiểu vòng (foreground, `--ram/--cpu`, `--net=isolated`, `--pids/--disk`,
@@ -491,6 +636,30 @@ scp bomb breakout root@<IP_BOX>:/opt/rootfs/
 ```
 
 ---
+
+## 7b. Giữ chỗ trên box nhỏ (bộ nhớ + ổ đĩa)
+
+Box 12 GB, RAM 1.8 GB — hai thứ dễ đầy nhất là **build-cache** và **journal**:
+
+```bash
+minicontainer gc --all --dry-run      # xem trước: state dir/cgroup chết + build-cache + dung lượng
+minicontainer gc --all                # xoá thật, in ra "N entry, X MB freed"
+minicontainer rmi <image>             # ảnh không dùng (mỗi ảnh alpine ~8 MB, python ~57 MB)
+journalctl --vacuum-size=30M          # journald
+sync; echo 3 > /proc/sys/vm/drop_caches   # trả page cache (chỉ số MemAvailable, không mất dữ liệu)
+```
+
+Đo thật 2026-12-06 trên S905W sau khi soak dừng:
+
+| | trước | sau |
+|---|---|---|
+| ổ `/` | 4.6 GB / 12 GB (44 %) | **3.6 GB / 12 GB (35 %)** |
+| `/var/lib/minicontainer` | 839 MB (build-cache 604 MB) | **66 MB** |
+| MemAvailable | 1.118 GB | **1.201 GB** |
+| journal | 97 MB | 29 MB |
+
+`build-cache` là bản sao mỗi build context — cứ `build` là lớn thêm; `gc --all` xoá sạch, lần build
+sau tự tạo lại. Đừng `rm -rf /var/lib/minicontainer` (mất image + state), chỉ dùng `gc`/`rmi`.
 
 ## 8. Sự cố thường gặp
 
@@ -510,6 +679,11 @@ scp bomb breakout root@<IP_BOX>:/opt/rootfs/
 | `exec`: no such process | container đã dừng | `ps` kiểm tra; `exec` chỉ dùng với container đang chạy |
 | SSH sau reboot im lặng | Tailscale double-NAT ~5 phút | chờ tối đa 5 phút, đừng rút điện |
 | Binary tải từ release không chạy (`Permission denied`) | asset mất bit `+x` | `chmod +x` |
+| `-p` báo `needs --net=bridge` | publish chỉ có nghĩa khi container có địa chỉ riêng | thêm `--net=bridge`, hoặc bỏ `-p` và gọi thẳng cổng container |
+| Service Python trong `--net=bridge` chậm ~13–20 s mới listen | `socket.getfqdn()` không có entry trong `/etc/hosts` | v2.2.0 đã tự thêm IP + tên + hostname của container; image cũ chỉ cần chạy lại, hoặc tự thêm `--hostname` + entry hosts |
+| Image build ra chứa `app.py` của Dockerfile khác | cache `RUN` cũ (trước 2.2.0) replay đè lên file vừa `COPY` | `rm -rf /var/lib/minicontainer/build-cache` rồi build lại |
+| `/etc/resolv.conf` trong image bị đổi thành file của host | builder cũ `cp` file DNS của host vào rootfs | v2.2.0 chỉ bind trong lúc `RUN`; build lại image |
+| `pull --platform=linux/aarch64` báo không có biến thể | tên OCI là `arm64` | v2.2.0 chấp nhận cả hai; bản cũ dùng `--platform=linux/arm64` |
 
 Xem log kernel khi container bị OOM: `dmesg | tail -20` → dòng `Memory cgroup out of memory: Killed process …`;
 hoặc `memory.events` (`max` tăng) trong thư mục cgroup của container.
