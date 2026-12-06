@@ -1,9 +1,9 @@
 #!/bin/bash
-# soak.sh — chay lap lai Nhieu vong container, kiem leak sau moi vong.
-# Cach dung (tren box, root):  bash soak.sh            # 100 vong
+# soak.sh - run many container rounds and check for leaks after each one.
+# Usage (on the box, as root): bash soak.sh            # 100 rounds
 #                             ITER=1000 bash soak.sh   # dai hon
-#                             HOUR=24 bash soak.sh     # chay theo gio (chan ITER)
-MC=${MC:-minicontainer}
+#                              HOUR=24 bash soak.sh     # run by hours (overrides ITER)
+MC=${MC:-/usr/local/bin/minicontainer}
 BR=${BR:-/opt/rootfs}
 ITER=${ITER:-100}
 if [ -n "${HOUR:-}" ]; then ITER=$(( HOUR * 3000 )); fi  # ~3 vong/giay -> ~3000/gio
@@ -15,12 +15,12 @@ mem_avail()     { awk '/MemAvailable/{print $2}' /proc/meminfo; }
 
 LEAK=0; ERR=0
 MEM0=$(mem_avail)
-# bridge can iproute2 + module veth; khong co thi bo qua vong bridge
+# bridge needs iproute2 + the veth module; without them the bridge round is skipped
 NB=$(cat /proc/sys/kernel/random/uuid 2>/dev/null | cut -c1-8)
 if $MC run -d --name probe$NB --net=bridge --rootfs $BR /bin/sh -c 'sleep 5' >/dev/null 2>&1; then
   $MC stop probe$NB >/dev/null 2>&1; $MC rm probe$NB >/dev/null 2>&1; HAVE_BRIDGE=1
 else
-  HAVE_BRIDGE=0; echo "soak: khong co bridge -> vong bridge se bi bo qua"
+  HAVE_BRIDGE=0; echo "soak: no bridge available -> bridge rounds will be skipped"
 fi
 echo "soak: ITER=$ITER  start cgroups=$(count_cgroups) mounts=$(count_mounts) state=$(count_state) MemAvailable=${MEM0}kB"
 
@@ -45,10 +45,10 @@ while [ $i -lt $ITER ]; do
       ;;
   esac
   if [ $(( i % 20 )) -eq 0 ]; then
-    sleep 1   # de watchdog/cgroup cua vong truoc tu don het
+    sleep 1   # let the previous round finish its watchdog/cgroup cleanup
     C=$(count_cgroups); M=$(count_mounts); S=$(count_state)
     if [ "$C" != 0 ] || [ "$M" != 0 ] || [ "$S" != 0 ]; then
-      echo "LEAK tai vong $i: cgroups=$C mounts=$M state=$S"; LEAK=$((LEAK+1))
+      echo "LEAK at round $i: cgroups=$C mounts=$M state=$S"; LEAK=$((LEAK+1))
     fi
     [ $(( i % 100 )) -eq 0 ] && echo "  $i/$ITER  elapsed=$(( $(date +%s) - start ))s  MemAvailable=$(mem_avail)kB  err=$ERR leak=$LEAK"
   fi
@@ -56,9 +56,9 @@ done
 
 MEM1=$(mem_avail)
 DROP=$(( (MEM0 - MEM1) / 1024 ))
-echo "soak xong: $i vong, elapsed=$(( $(date +%s) - start ))s, loi=$ERR, lan-leak=$LEAK"
-echo "  cuoi: cgroups=$(count_cgroups) mounts=$(count_mounts) state=$(count_state) MemAvailable=${MEM1}kB (giam ${DROP}kB)"
+echo "soak done: $i rounds, elapsed=$(( $(date +%s) - start ))s, errors=$ERR, leak-rounds=$LEAK"
+echo "  end: cgroups=$(count_cgroups) mounts=$(count_mounts) state=$(count_state) MemAvailable=${MEM1}kB (drop ${DROP}kB)"
 # MemAvailable bien dong theo chuong trinh khac -> bao dong 64MB rieng cho leak
-[ $DROP -gt 65536 ] && { echo " NGHI: memory giam qua 64MB sau $i vong"; LEAK=$((LEAK+1)); }
+[ $DROP -gt 65536 ] && { echo " SUSPECT: memory dropped by more than 64MB over $i rounds"; LEAK=$((LEAK+1)); }
 [ $ERR -eq 0 ] && [ $LEAK -eq 0 ] || exit 1
 echo "SOAK OK"

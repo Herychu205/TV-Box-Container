@@ -1,5 +1,5 @@
 #!/bin/bash
-# Tầng 2: Performance benchmark
+# Tier 2: performance benchmark
 SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 MC=${MC:-$SCRIPT_DIR/minicontainer}
 BR=${BR:-/opt/rootfs}

@@ -4,13 +4,13 @@
 #   ARCH=aarch64 ./release.sh       # explicit target (requires a matching toolchain)
 #   MINISIGN_KEY=~/.minisign/key ./release.sh
 #     creates <tarball>.sig and minicontainer.sig (minisign Ed25519, same format
-#     that `minicontainer update apply --verify=KEY` and `pull --sig=KEY` verify).
+#     that `pull --sig=KEY` and `import --verify=KEY` verify).
 set -e
 cd "$(dirname "$0")"
 ROOT=$(CDPATH= cd -- .. && pwd)
 
 VERSION=$(sed -n 's/.*#define MC_VERSION "\([^"]*\)".*/\1/p' src/common.h)
-[ -n "$VERSION" ] || { echo "khong doc duoc MC_VERSION tu src/common.h"; exit 1; }
+[ -n "$VERSION" ] || { echo "cannot read MC_VERSION from src/common.h"; exit 1; }
 ARCH_EXPLICIT=0
 if [ -n "${ARCH:-}" ]; then ARCH_EXPLICIT=1; else ARCH=$(uname -m); fi
 
@@ -33,17 +33,17 @@ elf_arch() {
 }
 BUILT_ARCH=$(elf_arch minicontainer)
 if [ "$ARCH_EXPLICIT" -eq 1 ] && [ "$BUILT_ARCH" != "$ARCH" ]; then
-  echo "release: LỖI — binary build ra $BUILT_ARCH nhưng ARCH=$ARCH; không đóng gói sai tên." >&2
-  echo "  build đúng arch trước, ví dụ:" >&2
+  echo "release: ERROR - the binary was built for $BUILT_ARCH but ARCH=$ARCH; refusing to mislabel it." >&2
+  echo "  build the right arch first, for example:" >&2
   echo "    make clean && make CC=aarch64-linux-gnu-gcc STRIP=aarch64-linux-gnu-strip" >&2
   exit 1
 fi
 if [ "$BUILT_ARCH" = unknown ]; then
-  echo "release: không đọc được e_machine của minicontainer" >&2
+  echo "release: cannot read the e_machine of minicontainer" >&2
   exit 1
 fi
 if [ "$BUILT_ARCH" != "$ARCH" ]; then
-  echo "release: arch thực của binary là $BUILT_ARCH (uname nói $ARCH) — dùng $BUILT_ARCH"
+  echo "release: the real arch of the binary is $BUILT_ARCH (uname says $ARCH) - use $BUILT_ARCH"
   ARCH=$BUILT_ARCH
 fi
 
@@ -55,7 +55,7 @@ rm -rf release
 mkdir -p "$STAGE/rootfs" "$STAGE/profiles"
 
 echo "=== Copying artifacts ==="
-cp minicontainer test.sh smoke-sdk.sh bench.sh "$STAGE/"
+cp minicontainer test.sh test-compat.sh smoke-sdk.sh smoke-docker.sh smoke-ui.sh bench.sh "$STAGE/"
 cp "$ROOT/install.sh" "$STAGE/"
 cp "$ROOT/README.md" "$ROOT/COMPAT.md" "$ROOT/CHANGELOG.md" "$ROOT/SECURITY.md" \
    "$ROOT/CONTRIBUTING.md" "$ROOT/REPRODUCIBLE.md" "$ROOT/LICENSE" "$STAGE/"
@@ -69,7 +69,7 @@ if [ -f buildroot/output/images/rootfs.tar.gz ]; then
 elif [ -f rootfs-images/web-proxy-rootfs.tar.gz ]; then
   cp rootfs-images/*.tar.gz "$STAGE/rootfs/"
 else
-  echo "CHU Y: khong co rootfs image — dung profiles/build.sh <profile> de build"
+  echo "NOTE: no rootfs image - build one with profiles/build.sh <profile>"
 fi
 
 echo "=== Verification ==="
@@ -77,7 +77,7 @@ du -sh "$STAGE"
 ls -la "$STAGE" "$STAGE/rootfs" "$STAGE/profiles"
 
 echo "=== Checksums (SHA256) ==="
-( cd "$STAGE" && sha256sum minicontainer install.sh test.sh smoke-sdk.sh rootfs/* profiles/*.defconfig 2>/dev/null | sort > SHA256SUMS.txt )
+( cd "$STAGE" && sha256sum minicontainer install.sh test.sh test-compat.sh smoke-sdk.sh smoke-docker.sh smoke-ui.sh bench.sh rootfs/* profiles/*.defconfig 2>/dev/null | sort > SHA256SUMS.txt )
 cat "$STAGE/SHA256SUMS.txt"
 
 echo "=== Signing (optional) ==="
@@ -86,7 +86,7 @@ if [ -n "${MINISIGN_KEY:-}" ]; then
   minisign -S -s "$MINISIGN_KEY" -m "$STAGE/minicontainer" -x "$STAGE/minicontainer.sig"
   echo "Signed $STAGE/minicontainer"
 else
-  echo "MINISIGN_KEY chua dat — bo qua .sig (van co SHA256SUMS)"
+  echo "MINISIGN_KEY not set - skipping .sig (SHA256SUMS is still written)"
 fi
 
 echo "=== Creating tarball ==="
