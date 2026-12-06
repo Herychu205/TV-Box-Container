@@ -1,5 +1,239 @@
 # VERIFICATION_LOG — Kiểm tra TV Box S905W
 
+## 0l. v2.2.0 — lớp UX CLI (menu + setup) — 2026-12-06
+
+**Môi trường:** laptop dev (uid 1000, không root, không TTY). **Không deploy lên box** trong phiên này:
+soak 24 h đang chạy trên `/usr/local/bin/minicontainer`, thay binary giữa soak sẽ làm hỏng phép đo.
+
+### Đã làm
+
+| Hạng mục | Chi tiết |
+|---|---|
+| `build/src/menu.c` (mới, 632 dòng) | menu toàn màn hình (ANSI + termios, không ncurses), 10 mục, 3 màn con, form cấu hình, `setup` |
+| `build/src/main.c` | `menu`, `setup`; không tham số + TTY → menu; không TTY → usage + exit 1 |
+| `build/src/cli.c` | `print_usage` nhóm Bắt đầu/Container/Image/Vận hành (dòng đầu vẫn `Usage:`) |
+| `build/smoke-ui.sh` (mới) | 10 check: help nhóm, non-TTY, `help run`/`wizard --help` không đổi, menu qua pty, settings qua pty, `setup` + `ui.conf` |
+| `demo-cross-ship/demo.sh` (mới) | một cửa vào cho 4 demo + `check` điều kiện, điều hướng mũi tên |
+| CI/release | `smoke-ui.sh` chạy trong job smoke-sdk, có trong `dist/`, `release.sh`, `SHA256SUMS` |
+| Ngôn ngữ | **toàn bộ output của binary + `test.sh` (186 case) + `smoke-*.sh` + `soak.sh` + `demo.sh` chuyển sang tiếng Anh**; quét lại: 0 string literal tiếng Việt trong `src/*.c`, 0 hit khi chạy 26 lệnh (`help`, `check`, `menu`, `docker`, các lỗi id sai) |
+| Test sau khi dịch | `smoke-ui` **10/0**, `smoke-docker` **23/0**, `smoke-sdk` **11/0** trên artifact aarch64 (qua qemu); 0 warning ở cả 2 toolchain |
+
+### Build (đo thật, 0 warning)
+
+| Arch | Size | sha256 |
+|---|---|---|
+| aarch64 musl | **317.216 B** | `bf69820991bfd0fb22c64ab5f7794fd1a657575ad0f5e1dc9b092e636cab6fc5` |
+| x86_64 glibc | 1.230.304 B | `ed715d9d…3c37b6` (build riêng cho smoke cục bộ) |
+
+Gate CI nâng **307.200 → 327.680 B (320 KiB)** vì menu thêm ~12 KB; vẫn thấp hơn ~2× so với glibc static.
+
+### Test đã chạy
+
+| Bộ | Kết quả |
+|---|---|
+| `build/smoke-ui.sh` (x86_64 và aarch64-qua-qemu) | **10 PASS / 0 FAIL / 0 SKIP** |
+| menu qua pty: vẽ, `q` thoát sạch | exit 0, có dòng `bye.` |
+| menu qua pty: `↓↓↓↓` → Settings | hiện `image      busybox-local` đọc từ `ui.conf` |
+| `build/smoke-docker.sh` / `smoke-sdk.sh` | **23/0** và **11/0** (không hồi quy) |
+
+### Chưa chạy
+
+- `test.sh` (204 case) và `test-compat.sh` (14 case) với binary **0461dc5c**: đường `run` không đổi
+  nhưng vẫn phải chạy lại trên box sau khi soak xong (đúng nguyên tắc: sửa source thì chạy lại đủ).
+- Menu trên terminal thật của box (chỉ mới test pty trên laptop).
+
+---
+
+## 0k. v2.2.0 trên box S905W — full matrix + device suite + soak — 2026-12-06
+
+**Môi trường:** Amlogic S905W, aarch64, Ubuntu 26.04, kernel `6.18.38-meson64`, 1.8 GB RAM,
+cgroup v2, root qua Tailscale. Binary deploy: **2.2.0**, `e1ed1d7c8af18ade7614ed3fed1e8b6c2feb3ff973b6b262355aed5caef6ba47`,
+304.928 B, cài vào `/usr/local/bin/minicontainer` (bản 2.1.0 cũ giữ ở `/usr/local/bin/minicontainer-2.1.0`).
+
+**Trạng thái box trước khi test (khảo sát):** `alpine-3.19`, `python-3.12-alpine`, `python-3.12-slim`
++ 10 image demo (`mlrev-*`, `repoinfo-*`, `weather-arm-1`, `app-x86-1`, …); không container nào đang chạy,
+0 cgroup, 0 mount, `/run/minicontainer` rỗng; **Docker + containerd đang chạy** với 2 container
+(`portainer`, `samba`) và GitHub Actions runner `tvbox-s905w` đang online.
+
+### Kết quả đo thật
+
+| Bộ test | Lệnh | Kết quả |
+|---|---|---|
+| Full matrix | `cd /root && MC=/usr/local/bin/minicontainer bash test.sh` | **203 PASS / 0 FAIL / 1 SKIP / 204**, exit 0 |
+| SKIP | — | `P3.8 --emulate (can qemu-user-static + rootfs ngoai arch)` — expected |
+| Focused layer | `MC=/usr/local/bin/minicontainer ROOTFS=/opt/rootfs IMAGE=alpine-3.19 IR_ROOTFS=/tmp/ir-final-rootfs sh test-compat.sh` | **14 PASS / 0 FAIL / 0 SKIP** |
+| T7 latency trong suite | — | **58 ms** |
+| `run /bin/true` lặp 8 lần | — | 63, 60, 62, 72, 67, 61, 68, 63 ms |
+| So sánh Docker cùng board | `docker run --rm alpine:3.19 /bin/true` | **1770 ms** (~28×) |
+| Rác sau matrix | `ls -d /sys/fs/cgroup/minicontainer-*`, `mount | grep /opt/rootfs`, `ls /run/minicontainer` | **0 / 0 / 0** |
+
+Full matrix chạy **đồng thới** với Docker đang chạy 2 container `portainer`+`samba` trên cùng board →
+không có xung đột, không dùng chung cgroup namespace/iptables của Docker.
+
+### 8 case mới của v2.2.0 đều PASS trên box
+
+File bind, `:ro` trên file, `--device=/dev/null` (char node rw), từ chối file thường,
+**gid map** (file container tạo trong bind mount có `stat -c %g` = gid host của device),
+từ chối 2 device khác gid, facade `--dry-run` dịch đúng, facade từ chối flag lạ.
+`test-compat.sh` thêm 3 case mới cũng PASS: `:ro` trên **thư mục** (không có file mới ở host),
+2 device **cùng** gid, gid của file được tạo.
+
+### Soak 24 h (đang chạy)
+
+- Lệnh: `ITER=117000 MC=/usr/local/bin/minicontainer bash /root/soak.sh`, log `/root/soak-220.log`.
+- Bắt đầu 2026-12-05T23:49 box time, `MemAvailable` đầu = 1.173.312 kB; tốc độ ~1.5 vòng/s → dự kiến ~21 h.
+- Theo dõi: poller cục bộ mỗi 2 phút ghi một dòng vào `progress/SOAK_LIVE.md` (file sinh tự động,
+  không chứa credential, không sửa tay).
+- Kỳ vọng cuối: `loi=0 lan-leak=0` + dòng `SOAK OK`.
+- **Không chạy `test.sh` song song với soak** — đã chạy xong matrix *trước* khi bật soak.
+
+**Chưa làm:** Ctrl-C 20 lần liền (sau soak), `local-test.sh` đầy đủ trên x86_64, tag/release v2.2.0.
+
+---
+
+## 0j. v2.2.0 — dọn P1/P2/P3 sau review — 2026-12-06
+
+**Môi trường phiên này:** laptop dev `namkhanh`, **uid 1000 (không có root)** → khi viết mục này
+chưa deploy, chưa chạy test trên box. **Sau đó mục 0k đã chạy lại đầy đủ trên box** (204 case
+203/0/1, 14 case 14/0/0) — dùng số ở 0k, không dùng mục này làm bằng chứng phần cứng.
+
+### Thay đổi trong phiên
+
+| Nhóm | Nội dung |
+|---|---|
+| P1.4 | `--cpus` nhỏ hơn 1% bị từ chối thay vì dịch thành `--cpu 0` (lệnh `run` từ chối, trước đây facade “thành công” rồi hỏng ở bước sau); `0.5` → `--cpu 50`, `1` → `100`, `0.333` → `33`, `0.01` → `1` |
+| P1.5 | `-i`/`-t`/`-it`/`-dit`/`-ti` được chấp nhận là no-op (stdio kế thừa, không cấp TTY); `-d` vẫn → `--detach` |
+| P1.3 | `test.sh` +8 case, `test-compat.sh` +3 case, thêm `smoke-docker.sh` (23 check); cả ba được wire vào CI + `release.sh` + `SHA256SUMS` |
+| P1.7 | `MC_VERSION` 2.1.0 → **2.2.0**; CHANGELOG thành section `2.2.0 — chưa phát hành` |
+| P2.1 | gộp `bind_target_in_root`/`bind_target_in_child` → `bind_target_make(base, dst, is_dir)` |
+| P2.2 | dùng `struct mount_attr`/`MOUNT_ATTR_RDONLY` của `<linux/mount.h>` khi có; `#error` cho arch không dùng asm-generic numbering |
+| P2.4 | `--entrypoint=` (rỗng) in cảnh báo “cannot clear it” thay vì im lặng |
+| P2.5 | thống nhất thông báo `--device source '<path>' is not a char/block device` ở cli và namespace_setup |
+| P2.6 | sửa thông báo lỗi facade bị hai khoảng trắng |
+| P2.3 | COMPAT/GUIDE/README: device 0600, hệ quả map gid, compose bỏ qua `devices:` |
+
+### Build (đo thật trong phiên này, 0 warning)
+
+| Arch | Lệnh | Size | sha256 |
+|---|---|---|---|
+| aarch64 musl | `make clean && make && make tools` | **304.928 B** | `e1ed1d7c8af18ade7614ed3fed1e8b6c2feb3ff973b6b262355aed5caef6ba47` |
+| x86_64 glibc | `make clean && make CC=cc STRIP=strip && make tools CC=cc STRIP=strip` | **1.217.984 B** | `af8a11b8c87d7011765d06ab4c0ae9e0360a21e3c3aa96d7f0508a567bfa400e` |
+
+`--version` trả `minicontainer 2.2.0 (aarch64, musl, static)` / `(x86_64, glibc, static)`; binary aarch64
+được chạy dưới `qemu-aarch64-static` để kiểm usage và `docker run --dry-run`. Cây làm việc để lại ở bản aarch64.
+
+### Test đã chạy (không cần root)
+
+| Bộ | Lệnh | Kết quả |
+|---|---|---|
+| facade flag translation | `MC=/tmp/minicontainer-x86-final3 sh build/smoke-docker.sh` | **23 PASS / 0 FAIL** |
+| sdk | `MC=/tmp/minicontainer-x86-final3 bash build/smoke-sdk.sh` | **11 PASS / 0 FAIL** |
+| aarch64 artifact smoke | `qemu-aarch64-static build/minicontainer docker run --dry-run -dit --device=/dev/null --entrypoint=/bin/sh alpine-3.19 -c 'echo ok'` | in đúng `run --device /dev/null --detach --image …`, exit 0 |
+
+### Test **chưa** chạy (cần box + root)
+
+| Bộ | Trạng thái | Kỳ vọng khi chạy trên box |
+|---|---|---|
+| `test.sh` | **chưa chạy** với 204 case | 203 PASS / 0 FAIL / 1 SKIP (SKIP: `P3.8 --emulate`); số đo cũ của bộ 196 case là 195/0/1 |
+| `test-compat.sh` | **chưa chạy** với 14 case | 14 PASS / 0 FAIL / 0 SKIP; số đo cũ của bộ 11 case là 11/0/0 |
+| soak 24 h, Ctrl-C 20 lần | **chưa chạy** | — |
+
+Vì vậy **không** được trích dẫn phiên này như bằng chứng phần cứng cho v2.2.0; bằng chứng phần cứng
+cuối cùng vẫn là mục 0i (binary `08a9441a…`, 196 case 195/0/1, focused 11/0/0).
+
+### Ghi chú kỹ thuật rút ra
+
+- `test.sh` mới kiểm cả **hệ quả map gid**: file container tạo trong bind mount phải mang gid bằng
+  `stat -c %g /dev/null` của host — nếu ai đổi gid_map về 65534, case này FAIL ngay.
+- `test.sh` mới kiểm `:ro` trên **file**, `test-compat.sh` kiểm `:ro` trên **thư mục** (kèm xác nhận
+  không có file mới xuất hiện ở phía host), để bắt regression của fallback `mount_setattr`.
+- `smoke-docker.sh` chạy được trên CI không cần root/image; `test-compat.sh` cần root + `/dev` thật nên
+  chỉ chạy trong job hardware-test.
+
+---
+
+## 0i. `--device`, file bind và Docker-like facade — box S905W — 2026-12-05
+
+**Môi trường:** Amlogic S905W, aarch64, Ubuntu 26.04, kernel `6.18.38-meson64`, cgroup v2.
+Binary chạy test là bản musl aarch64 `/tmp/mc-new`; rootfs `/opt/rootfs`; image `alpine-3.19`;
+rootfs driver IR `/tmp/ir-final-rootfs`. Không chạy Docker lồng và không dùng Docker cho các test
+này. (`test.sh` T9 chỉ liệt kê các daemon Docker đang có trên box, không khởi động chúng.)
+
+### Build cuối (0 warning)
+
+| Arch | Lệnh | Size | sha256 |
+|---|---|---|---|
+| aarch64 musl | `make clean && make && make tools` | **304.928 B** | `08a9441a5cca4475543042520b7743e8f83f41cf31f6bbbeb4b47fb50568b33a` |
+| x86_64 glibc | `make clean && make CC=cc STRIP=strip` + `make tools CC=cc STRIP=strip` | **1.217.984 B** | `d2dc1953bd6a5219288c3125e59b41de7bc6eef9ce9931853baa6e1754b81a02` |
+
+`make` và `make tools` đều không có warning/error ở cả hai arch. Sau khi build x86_64, cây làm việc
+được build lại mặc định aarch64; artifact cuối là bản aarch64 ở bảng trên. Kích thước vẫn dưới
+300 KiB (304.928 B < 307.200 B); CI gate được đổi từ 300.000 B (decimal) sang 307.200 B cho khớp
+định nghĩa 300 KiB trong tài liệu.
+
+### Kết quả test
+
+| Bộ test | Lệnh | Kết quả |
+|---|---|---|
+| Full matrix | `cd /root && MC=/tmp/mc-new bash test.sh` | **195 PASS / 0 FAIL / 1 SKIP / 196**; SKIP là `P3.8 --emulate` |
+| Focused layer | `MC=/tmp/mc-new ROOTFS=/opt/rootfs IMAGE=alpine-3.19 IR_ROOTFS=/tmp/ir-final-rootfs sh /tmp/test-compat.sh` | **11 PASS / 0 FAIL / 0 SKIP** |
+
+Full matrix chạy lại trên đúng binary cuối (sha256 trên) sau khi thêm fallback `mount_setattr`,
+kết thúc exit 0; T7 đo p50 **67 ms**. Focused layer chạy lại sau khi thêm test replay `start`
+và test enforce read-only; cả 11 case đều pass.
+
+### Focused layer — từng case
+
+| Case | Kết quả thật |
+|---|---|
+| `-v FILE:/tmp/mc-compat-file:ro` | đọc được marker `compat-file-42`; target là file, không còn `Not a directory` |
+| `-v FILE:...:ro` enforcement | ghi vào target bị từ chối (`Read-only file system`); dùng `mount_setattr` fallback vì legacy remount bị `EPERM` |
+| `--device=/dev/null:/dev/mc-null` | `test -c/-r/-w` pass; target là char node, không phải file thường |
+| detached `--device`, rồi `start` | config `bind:...:device` được lưu/replay; `/dev/mc-null` vẫn là char node trong userns mới |
+| `--device=/dev/input/event0` | node host `crw-rw---- root:input` (mode 660, gid 996) mở được trong container |
+| hai device khác host gid | fail loudly: `--device sources must share one host gid (userns is 1-uid)` |
+| Docker dry-run `--device/--entrypoint/--name/--rm` | in đúng lệnh `run` đã dịch |
+| Docker `--mount type=bind,...,readonly` + `--cpus=0.5` | dịch thành `--mount bind:...:ro` + `--cpu 50` |
+| Docker flag lạ (`--privileged`) | exit 1, `unsupported option --privileged` — không bỏ im lặng |
+| Docker facade chạy thật `alpine-3.19` với `--device=/dev/null` | in `compat-device-ok`; không nested Docker |
+| `ird --probe` trong `/tmp/ir-final-rootfs` | mở `/dev/input/event0` qua `--device`, `ird_rc=0` |
+
+Kết quả IR thật (rút gọn, các trường khác vẫn có trong JSON):
+
+```json
+{"ok":true,...,"name":"meson-ir",...,"keys":["KEY_COFFEE"],"key_codes":[152]}
+```
+
+### Lỗi thật gặp trong phiên và cách sửa
+
+1. **File bind ban đầu fail**: test tạo file trong `mktemp -d` mode `0700`; mapped root là host uid
+   65534 nên không traverse được thư mục, `stat(src)` trả `EACCES`. Test đã `chmod 755` thư mục
+   nguồn. Đồng thời thông báo cũ `bind source not found` được đổi thành
+   `bind source <path>: <strerror>` để không che mất lỗi quyền.
+2. **`mknod` trong container trả `EPERM`**: userns không cho tạo device node. Giải pháp là bind mount
+   device đã có trên host, không `mknod`; `m` trong `rwm` chỉ được chấp nhận, không cấp quyền tạo node.
+3. **`EACCES` trên event0**: mapped root là uid 65534, còn node là `root:input` mode 660. Runtime map
+   container gid 0 sang host gid 996 của node (không `chmod` host). Vì userns chỉ có một gid, nhiều
+   device khác gid bị từ chối thay vì map sai.
+4. **`-v /dev/input/event0:/dev/event0` từng báo `Not a directory`**: mount target trước đây luôn bị
+   `mkdir_p`; nay target được tạo theo loại nguồn (directory → directory, file/device → regular file).
+5. **Legacy remount read-only bị `EPERM`** với bind target host-owned trên ext4 (cả file lẫn thư mục)
+   khi mapped root là uid 65534. Runtime thử legacy trước, rồi fallback `mount_setattr(MOUNT_ATTR_RDONLY)`;
+   fallback pass và ghi vào target bị từ chối `Read-only file system`. Nếu cả hai fail, runtime fail loudly
+   thay vì âm thầm để bind writable.
+
+### Giới hạn đã ghi tài liệu
+
+- Không có device-cgroup allowlist; quyền DAC của host vẫn là lớp cuối. Đây là lý do phải chạy root
+  và không được coi `--device` là sandbox thiết bị đầy đủ như Docker.
+- `--device` chỉ nhận char/block device; file thường dùng `-v`/`--mount`.
+- `docker` chỉ là facade dịch flag sang `run`; không có Docker daemon, không có image `Entrypoint`/`Cmd`
+  semantics đầy đủ. Flag không hỗ trợ fail loudly. Không có `--network` thì giữ default native
+  (`host`), không phải `bridge` của Docker.
+- Không có thay đổi tag/release/commit trong phiên này.
+
+---
+
 ## 0h. PLAN_FINAL v2.0 — Phase P6 (adoption) trên laptop — 2026-11-17
 
 Phiên này **không có quyền root** trên laptop (user `namkhanh`, uid 1000, `/sys/fs/cgroup` là
@@ -727,7 +961,7 @@ MIN_FREE_GB=99999 bash profiles/build.sh base-mini
 
 ## v1.5.0 — phần cứng thật (2026-11-03)
 
-Box S905W online (Tailscale `100.102.219.68`). Binary v1.5.0 đã deploy (`minicontainer 1.5.0 (aarch64, musl, static)`).
+Box S905W online (Tailscale `<IP_BOX>`). Binary v1.5.0 đã deploy (`minicontainer 1.5.0 (aarch64, musl, static)`).
 
 ### `bash test.sh` — **84/84 PASS, FAIL=0**
 
@@ -1652,3 +1886,290 @@ Chạy lại toàn bộ sau khi thêm demo ML, dùng đúng binary 2.1.0 đã bu
 - Asset `minicontainer-linux-aarch64` tải từ release: `SHA256SUMS.txt` OK; chạy trên box
   `--version` → `2.1.0 (aarch64, musl, static)`, `wizard --help` OK, `run --rootfs /opt/rootfs /bin/true` rc=0.
 - Chưa soak 24 h sau release; đó là việc còn lại.
+
+### v2.2.0 — rà soát toàn bộ tiếng Việt + 10 kịch bản thật (2026-12-06)
+
+**Môi trường:** box S905W (`root@<IP_BOX>`, aarch64, Ubuntu 26.04, kernel `6.18.38-meson64`,
+1.8 GB RAM, cgroup v2, Docker + containerd đang bật cho `portainer`/`samba`), laptop Ubuntu
+(x86_64, không root, không Docker daemon dùng cho minicontainer). Binary đo trên box:
+**2.2.0, aarch64 musl static, 321.384 B, sha256 `afe23800ab6b994e…`**, build 0 warning; bản x86_64
+glibc 1.230.304 B, 0 warning.
+
+**Chuyển ngôn ngữ (yêu cầu: mọi output phải là tiếng Anh):**
+
+| Phạm vi | Trước | Sau |
+|---|---|---|
+| `build/src/*.c` string literal | 9 chuỗi tiếng Việt còn sót (`menu.c`, `multiarch.c`, `preflight.c`, `registry.c`, `systemd.c`, `wizard.c`) | **0** (quét bằng script + mắt) |
+| `build/test.sh` | tên case, header, thông báo SKIP còn tiếng Việt (`can qemu-user-static + rootfs ngoai arch`) | **0** |
+| `build/release.sh`, `smoke-sdk.sh`, `soak.sh`, `bench.sh` | thông báo/comment tiếng Việt | **0** |
+| `demo-cross-ship/demo-cross-ship.sh` | toàn bộ narration (MÁY/VIỆC/GÕ/THẤY) tiếng Việt | viết lại 353 dòng sang tiếng Anh, giữ nguyên logic |
+| `demo-cross-ship/demo.sh`, `smoke-ui.sh`, `smoke-docker.sh`, `progress/SOAK_LIVE.md` | — | đã là tiếng Anh từ trước |
+
+**10 kịch bản thật, hai chiều (`TEST_10_SUBAGENT/`):** 10 task, **33/33 check PASS** trên box với
+binary cuối. Chi tiết trong `TEST_10_SUBAGENT/results/*.log` và `TEST_10_SUBAGENT/README.md`.
+
+| # | Kịch bản | Chiều | Kết quả đo |
+|---|---|---|---|
+| 01 | static site, `-p 18081:8080` | laptop → box | HTTP 200 + request trong log |
+| 02 | JSON API `/health`, `/add?a=2&b=40` | laptop → box | `{"ok": true}`, `{"sum": 42}` |
+| 03 | SQLite trên volume bind | laptop → box | 5 dòng ghi, file `SQLite format 3` trên host, đọc lại được |
+| 04 | worker định kỳ + `stop`/`start` | laptop → box | 12 dòng sau 6 s, tăng tiếp sau khi start lại |
+| 05 | 2 container bridge nói chuyện theo tên | laptop → box | IP `10.88.x.y`, client nhận `echo:ping-from-client` |
+| 06 | compose 2 service + `down` | laptop → box | web trả trang, 2 service up, `down` sạch |
+| 07 | cùng `probe.c`, 2 kiến trúc | laptop → box | `arch=x86_64` native, `arch=aarch64` trong container, cùng `hash=11023572` |
+| 08 | HAL: cùng code, 2 board | laptop + box | box `amlogic` (qua `--device=/dev/ttyAML0`), laptop `pc_x86` |
+| 09 | limit chặt | laptop → box | `memory.max=33554432`, `pids.max=64`, `cpu.max="20000 100000"`, `nr_throttled>0`, service trả `ok` |
+| 10 | build trên box → ship sang x86 | box → laptop | bundle 35.655.473 B, sha256 khớp, `app.py` chạy native trên laptop, rootfs trong bundle là ELF x86-64 |
+
+**5 lỗi thật do bộ test tìm ra, đã sửa và đo lại:**
+
+1. **Cache build tráo file giữa 2 image** — `t03db:1` chứa `app.py` của task 02 vì cache `RUN` chỉ
+   khoá theo chuỗi lệnh. Sửa: gộp dấu vân tay nội dung context (`ctx_fingerprint()`), cache cũ phải xoá.
+   Đo lại: `head -1 /app/app.py` của 2 image khác nhau đúng như Dockerfile.
+2. **Builder ghi đè `/etc/resolv.conf` của image** — nay chỉ bind trong lúc `RUN`. Đo lại: image giữ
+   `nameserver 127.0.0.1` sau `COPY` + `RUN`.
+3. **`-p` với `--net=host` im lặng không publish** — nay là lỗi rõ ràng. Đo: `run -p … /bin/true`
+   → `-p/--publish needs --net=bridge (got --net=host)`.
+4. **`pull --platform=linux/aarch64` bị từ chối** — chuẩn hoá tên OCI. Đo: `linux/aarch64` và
+   `linux/arm64` cùng kéo được base aarch64.
+5. **Container bridge không có entry `/etc/hosts` cho chính nó** — service Python mất 13–20 s mới
+   listen (`socket.getfqdn()`). Sửa: hosts mở đầu bằng IP + tên + hostname. Đo: `getfqdn()` 0,36 s,
+   publish trả `ok` sau 3 s.
+
+**Quan sát còn mở (chưa kết luận là lỗi của minicontainer):** với `--cpu=20`
+(`cpu.max = 20000 100000`) trên kernel này, container ở trong `accept()` blocking giữ quota ~20 % CPU
+và service không reachable sau 20 s; vòng `select()` dưới cùng quota thì sleep bình thường. Task 09
+vì thế kiểm quota có hiệu lực (`nr_throttled > 0`) + service sống dưới budget memory/pids, không
+tuyên bố trường hợp CPU là chạy được.
+
+**Bộ test trên box với binary cuối (`afe23800…`):**
+
+| Bộ | Kết quả |
+|---|---|
+| `test.sh` | **203 PASS / 0 FAIL / 1 SKIP / 204** (SKIP `P3.8 --emulate`) |
+| `test-compat.sh` (có `IR_ROOTFS`) | **14 PASS / 0 FAIL / 0 SKIP** |
+| `smoke-docker.sh` | **23 PASS / 0 FAIL** |
+| `smoke-ui.sh` | **10 PASS / 0 FAIL / 0 SKIP** |
+| `smoke-sdk.sh` | **11 PASS / 0 FAIL** |
+
+Soak 24 h được khởi động lại bằng binary cuối (`ITER=117000`, log `/root/soak-220.log`), poller cục bộ
+ghi `progress/SOAK_LIVE.md` mỗi 2 phút.
+
+### Kiểm chứng 6 công dụng + cài trên laptop (2026-12-06)
+
+- **Laptop (x86_64, không root):** build `make CC=cc` → 1.234.400 B glibc static; cài
+  `~/.local/bin/minicontainer` (PATH đã có sẵn). `check` → mọi mục `ok`, riêng `root` = `MISSING`
+  (đúng: cần `sudo` để tạo namespace). Không cần root: `smoke-docker.sh` **23/0**,
+  `smoke-ui.sh` **10/0**, `smoke-sdk.sh` **11/0** — cùng bộ với box.
+- **Bộ kiểm công dụng mới** `build/test-claims.sh` (26 check) chạy trên box với binary
+  `33797d7b…` (321.384 B): **26 PASS / 0 FAIL**. Chi tiết + số đo: `progress/CLAIMS-2026-12-06.md`.
+  - C1 image không phình: base 8.240 KiB → app (1.024 KiB payload) 9.284 KiB, tăng **1.044 KiB**;
+    build lại không tăng store; `save` 9.643 KiB; `save→load→run` OK.
+  - C2 10 container, 2 đốt CPU: quota giữ đúng **50%/50%**, container nhẹ **0%** và vẫn tiến triển,
+    `run /bin/true` **59 ms** khi có 2 container đốt CPU (rảnh: 64 ms); OOM do `--ram=32M` chỉ giết
+    container đó (`oom_kill=1`), 8 container còn lại **8/8 sống**, MemAvailable 1.128 MB; dọn sạch 0 rác.
+  - C3 publish: DNAT ở `PREROUTING` + `OUTPUT`, `route_localnet=1` trên mcbr0; **client ngoài
+    (laptop → `100.102.219.68:18085`) HTTP 200 trong 78 ms**; `-p` + `--net=host` bị từ chối.
+  - C5 update A/B: v1→slot A, v2→slot B (giữ A), gói health `false` **bị từ chối** (current vẫn B),
+    `rollback`→A; `metrics` 6 series có `memory_bytes`; `watchdog --pid` thoát 0 sau 4 s, board không reset.
+- **2 lỗi thật tìm ra, đã sửa:** (1) `save` thất bại với mọi image do `build` tạo vì thiếu
+  `config.json` — `build.c` nay ghi config OCI-style (`architecture/os/config.Env/config.Cmd`),
+  `img.c` tự tạo bản tối thiểu cho image cũ; (2) `check` còn in `THIEU` → nay `MISSING`.
+- Soak 24 h được **SIGSTOP** ở vòng 77.600 trong lúc đo (5 phút), sau đó chạy tiếp trên nguyên binary
+  `afe23800…`; binary `33797d7b…` (có fix `save`) để deploy **sau khi soak xong**.
+
+## 2026-12-06 — UI/UX pass: containers empty state, per-container config, OTA/compose deleted
+
+Requested by the user after using the new menu. Everything below was run on the laptop
+(x86_64, no root); the box still runs the previous binary while the soak is in progress.
+
+### Menu (`build/src/menu.c`)
+
+- **Entry 1 no longer opens a useless action menu.** With zero containers it shows
+  `Containers - none yet` and four safe roads (Create a container / Run saved settings /
+  Open the image store / Doctor). Verified by driving the pty with `MC_STATE_BASE=/tmp/emptystate`.
+- **Picking a container opens its own screen** (read-only `ui_form`, kind 4): name, state,
+  pid, image, network, ip, ram (human readable, `64 MiB`), cpu %, pids, restart, hostname,
+  then `[ Actions ]`. `enter` anywhere on that screen opens Actions. Verified with a fake
+  state dir for both a STOPPED and a RUNNING container.
+- **Actions are filtered by state**: STOPPED → Logs / Inspect / Start / Remove; RUNNING →
+  Logs / Stats / Inspect / Stop / Restart / Remove / exec shell / copy a file out.
+- **Entry 8 renamed to `Update`**, and the screen now really compares versions
+  (`ui_vcmp`): the old code compared the rendered string `"  latest release 2.1.0"` with
+  `2.2.0` and therefore always said "update available". Now it prints
+  `this build (2.2.0) is newer than the newest release (2.1.0)` and the matching advice.
+- `MC_STATE_BASE` (menu only, default `/var`… unchanged) lets the UI be tested without root.
+- Text pages now show the same `N containers  M images` header as every other screen.
+
+### Removed from the binary (not just hidden)
+
+- `minicontainer update ...` (A/B rootfs slots, health gate, rollback, diff/patch):
+  `src/update.c` deleted (596 lines), 11 `P4.*` cases dropped from `test.sh`,
+  the C5 A/B checks dropped from `test-claims.sh`. `verify_signature` moved to
+  `src/verify.c` so `pull --sig` / `import --verify` still check minisign signatures.
+- `minicontainer compose` (YAML subset): `src/compose.c` deleted, 3 `P4.5` cases dropped.
+- Both commands now answer with a clear error and three alternatives instead of falling
+  through to `run` and complaining about `--rootfs`.
+- Follow-up edits: `recipes/gateway` rewritten as two `run -d` commands,
+  `TEST_10_SUBAGENT` task 06 rewritten (`06_two_services`: web + worker on one bridge,
+  `stop`+`rm` by name) — the old task used `compose up/down`.
+
+### Tests
+
+| Suite | Result |
+|---|---|
+| `smoke-ui.sh` (pty) | **10 PASS / 0 FAIL** |
+| `smoke-docker.sh` | **23 PASS / 0 FAIL** |
+| `smoke-sdk.sh` | **11 PASS / 0 FAIL** |
+| pty walkthrough (entries 1-9, forms, text pages, update) | every screen renders full-height at 24×80 |
+
+Binary: aarch64 musl static **329.584 B**, sha256 `d843dc53…`, 0 warnings (gate 344.064 B);
+x86_64 glibc static 1.243.456 B on the laptop.
+
+## 2026-12-06 (later) — image catalog ("app store") in the menu
+
+New: `catalog/apps.json` (12 ready images: name, ref, arch, size, one line) and a browsing screen.
+
+- `Images` is now four roads: **Browse the catalog** · Pull by ref · **Images in the store**
+  (default / save / remove) · Build from a Dockerfile. The per-image menu lost the pull/build rows,
+  which belong to the store level, not to one image.
+- Browse: rows show `name · image · size · (installed)`. Picking one opens its own screen
+  (name/image/arch/size/state/description wrapped over up to three lines) with `Pull`; after a
+  successful pull the menu offers to configure a container with that image straight away.
+- The JSON is fetched once with `curl` into `/var/lib/minicontainer/catalog.json`
+  (`~/.cache/minicontainer/catalog.json` when that is not writable) and reused afterwards, so the
+  screen works with no network. `MC_CATALOG_URL` changes the source, `MC_CATALOG_FILE` uses a local
+  file and never touches the network. An empty store now shows a page explaining how to fill it
+  instead of an empty list.
+- Measured: fetch through `MC_CATALOG_URL=file:///…` wrote a 2145-byte cache and rendered all 12
+  entries; a bad URL with no cache rendered the guidance page with the failing URL in it.
+
+Tests: `smoke-ui.sh` **11 PASS / 0 FAIL** (new pty case: Images -> Catalog -> first entry, then
+back out), `smoke-docker.sh` 23/0, `smoke-sdk.sh` 11/0.
+
+Binary: aarch64 musl static **333.680 B**, sha256 `169268bd…`, 0 warnings (gate 344.064 B);
+x86_64 glibc static **1.251.776 B**.
+
+## 2026-12-06 — Ship rewritten as "one file in, one file out"
+
+The old Ship screen mixed export, save/load, sha256 and an scp tutorial. Ship now only makes **one
+compressed file** that the user hands over themselves:
+
+1. `Pack an image into one file` — pick the image, pick where the file goes
+   (default `~/ship-<image>-<YYYYMMDD>.tar.gz`), press Pack.
+2. `Pack it for another CPU architecture` — same, with `--arch=x86_64|aarch64|armv7l`.
+3. `Unpack a file onto this machine` — `import`, then it prints the image name and the run command.
+4. `What is inside the file?` — manifest.json + image.tar, why nothing else is needed.
+
+After a pack it shows file, size and sha256 on one page, and the sentence "hand this file over and
+unpack it on the other machine". No upload, no network, no scp inside the tool.
+
+Measured on the box (aarch64, isolated store under `MC_IMG_BASE=/tmp/...,` soak untouched):
+
+| check | result |
+|---|---|
+| an image becomes exactly one file | PASS (`alpine-3.19` -> 3.252.384 B `.tar.gz`) |
+| the file carries `./manifest.json` + `./image.tar` | PASS |
+| after deleting the image, `import` restores it (`arch=aarch64` in `meta`) | PASS |
+| a truncated file is rejected and nothing is installed | PASS |
+
+These four are now `test.sh` case group **P4.7**, run with `MC_IMG_BASE` pointing at a temp store.
+
+Menu screens driven through a pty (24×80): Ship main menu, pack form, catalog list, catalog detail,
+containers empty state, container config + state-filtered Actions, Create/Settings forms, Help pages.
+
+Suites: `smoke-ui.sh` **12 PASS / 0 FAIL** (new Ship case), `smoke-docker.sh` 23/0, `smoke-sdk.sh` 11/0.
+
+Binary: aarch64 musl static **337.776 B**, sha256 `0b057306…`, 0 warnings (gate 344.064 B).
+
+## 2026-12-06 19:0x — full re-run of both suites against the new binary, then a clean soak
+
+Both suites were re-run against the new binary **without touching the soak binary**: it was deployed
+to `/opt/mc-demo/minicontainer` and the scripts were pointed at it (`MC=`, and a new `MC_DIR=` knob
+in `demo-cross-ship`).
+
+### `TEST_10_SUBAGENT` — 33/33 PASS
+
+First run: 34/2 with task 06 failing. Root cause found and fixed (two real CLI bugs, see below).
+Second run: 33/33.
+
+### `demo-cross-ship` — exit 0, both directions CONFIRMED
+
+- box → laptop: `weather-arm-1` exported for x86_64, imported in the laptop harness, native x86_64
+  run, `ran_on.arch = x86_64`.
+- laptop → box: multi-arch bundle selected the aarch64 variant by itself and ran on the box
+  (`ran_on.arch = aarch64`, kernel `6.18.38-meson64`); an x86-only bundle was rejected on the box.
+- The demo wipes the image store on purpose, so `TEST_10_SUBAGENT/run.sh` now re-pulls
+  `alpine:3.19` / `python:3.12-alpine` when missing (`box_prepare`).
+
+### Two real bugs found by the re-run
+
+| bug | effect | fix |
+|---|---|---|
+| `run -m 32M` / `--memory=32M` | `unrecognized option: m`, although the docker facade accepted it | `-m` and `--memory` are aliases of `--ram` in native `run` |
+| `stop a b c`, `rm -f a b c`, `start`/`restart` with several ids | only the first id was handled, the rest ignored silently (task 06 left a container running) | all four commands loop over every id and return non-zero if one fails |
+
+Also: `test.sh` defaulted to a bare `minicontainer` (failed from `/root` with `THIEU`), now
+`/usr/local/bin/minicontainer`; `THIEU` → `MISSING`, `KET QUA` → `RESULT`; same absolute default for
+`test-compat.sh` and `soak.sh`.
+
+### Suites on the box with the final binary `8e17eafb…`
+
+| suite | result |
+|---|---|
+| `test.sh` | **191 PASS / 0 FAIL / 1 SKIP / 192** |
+| `test-compat.sh` | **13 PASS / 0 FAIL / 1 SKIP** |
+| `test-claims.sh` | **20 PASS / 0 FAIL** (C5 = watchdog + metrics) |
+
+### Soak
+
+- Run 2 was stopped at **86 200/117 000** with `leak=20` starting exactly when the integration
+  suites began creating containers: the soak counts any leftover state dir/cgroup as its own leak,
+  so this window is **contamination, not a runtime leak** (same binary, empty box: 0/0/0).
+- Run 3 started fresh on the final binary from round 0 after clearing `/run/minicontainer` and all
+  `minicontainer-*` cgroups: 200 rounds `err=0 leak=0`, then continuing in `progress/SOAK_LIVE.md`
+  ("Run 3" table). Poller now reads `/root/soak-final.log`.
+
+### Menu interaction on the box (over ssh, real aarch64)
+
+Driven through a pty with the new binary: main menu, Containers (empty and non-empty), the
+per-container config screen, Images, Ship, Doctor, Help. Two display bugs found this way and fixed:
+`ram -0 KiB` / `cpu -1` for unlimited limits (now `unlimited`), and a container started from
+`--rootfs` showing `image (none)` (now `rootfs /opt/rootfs`). Main-menu labels for Images and Ship
+updated to match their new screens.
+
+## 2026-12-06 19:2x — soak run 3 stopped on request + box clean-up
+
+- Soak **Run 3** (final binary `8e17eafb…`, clean box) stopped at **1 000/117 000 rounds**,
+  670 s, `err=0 leak=0`, **zero** LEAK lines in `/root/soak-final.log`. Rows up to that point are at
+  the end of `progress/SOAK_LIVE.md`. This is a shorter run than the 24 h target, on request.
+- Clean-up on the S905W (measured before → after):
+
+| | before | after |
+|---|---|---|
+| `/` used | 4.6 GB / 12 GB (44 %) | **3.6 GB / 12 GB (35 %)** |
+| `/var/lib/minicontainer` | 839 MB (`build-cache` 604 MB) | **66 MB** |
+| MemAvailable | 1 118 472 kB | **1 201 000 kB** |
+| `/var/log/journal` | 97 MB | 29 MB |
+| images | 6 (236 MB) | 2 (`alpine-3.19` 8 MB, `python-3.12-alpine` 57 MB) |
+
+Done with `minicontainer gc`, `gc --all`, `rmi` of the demo images, `journalctl --vacuum-time=3d`,
+`drop_caches`, and removal of `/root/demo-mc` (85 MB), the two weather bundles (52 MB),
+`/root/mcpull` (18 MB), `/root/t10`, `/tmp/mc*` test dirs. Docker (`/var/lib/docker`, 230 MB) was
+left untouched. After the clean-up a container still runs (`/bin/echo box-still-works`) and the box
+is at `state=0 cgroups=0 mounts=0`.
+
+New: `gc --all` / `gc --all --dry-run` clears the build cache too (verified on the box: a 5 MB dummy
+entry, dry-run reported "1 build-cache entry, 5.0 MB would be freed", then removed for real).
+
+`test.sh` re-run on the final binary after the clean-up:
+
+| suite | result |
+|---|---|
+| `test.sh` | **191 PASS / 0 FAIL / 1 SKIP / 192** (SKIP: `--emulate`) |
+| `test-compat.sh` | **13 PASS / 0 FAIL / 1 SKIP** |
+| `test-claims.sh` | **20 PASS / 0 FAIL** |
+
+`test.sh` now rebuilds the optional profile fixture (`/root/mcpull/web-proxy-rootfs.tar.gz`) from the
+live rootfs when it is missing, so the three `pull <profile>` cases no longer turn into skips after a
+clean-up (they were 4 skips before that fallback).
