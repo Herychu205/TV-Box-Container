@@ -275,13 +275,13 @@ static int target_base(const char *ref, const char *target, const char *store,
     store_name(ref, lname, sizeof lname);
     fmt_path(ldir, sizeof ldir, "%s/images/%s", img_base(), lname);
     if (dir_arch(ldir, larch, sizeof larch) == 0 && strcmp(larch, target) != 0)
-        fprintf(stderr, "export: base '%s' co tren may la %s, can %s\n",
+        fprintf(stderr, "export: base '%s' on this machine is %s, need %s\n",
                 ref, larch, target);
 
     int registry = strchr(ref, ':') || strchr(ref, '/') || strchr(ref, '.');
     if (!registry) {
-        fprintf(stderr, "export: thieu bien the %s cua base '%s' (may nay %s); "
-                "them --base=<image %s> hoac build lai base\n",
+        fprintf(stderr, "export: base '%s' has no %s variant (this machine is %s); "
+                "add --base=<image %s> or rebuild the base\n",
                 target, ref, MC_ARCH, target);
         return -1;
     }
@@ -299,8 +299,8 @@ static int target_base(const char *ref, const char *target, const char *store,
     if (had) setenv("MC_IMG_BASE", old, 1);
     else unsetenv("MC_IMG_BASE");
     if (prc != 0) {
-        fprintf(stderr, "export: khong tai duoc bien the %s cua base '%s' (may nay %s); "
-                "kiem tra mang hoac pull --platform=linux/%s\n",
+        fprintf(stderr, "export: cannot download the %s variant of base '%s' (this machine is %s); "
+                "check the network, or pull --platform=linux/%s\n",
                 target, ref, MC_ARCH, target);
         return -1;
     }
@@ -309,17 +309,17 @@ static int target_base(const char *ref, const char *target, const char *store,
     store_name(ref, name, sizeof name);
     if (fmt_path(dir, sizeof dir, "%s/images/%s", store, name) < 0) return -1;
     if (dir_arch(dir, a, sizeof a) < 0 || strcmp(a, target) != 0) {
-        fprintf(stderr, "export: base '%s' sau khi pull la %s, can %s; "
-                "kiem tra --base hoac pull --platform=linux/%s\n",
+        fprintf(stderr, "export: after pull base '%s' is %s, need %s; "
+                "check --base, or pull --platform=linux/%s\n",
                 ref, a, target, target);
         return -1;
     }
     if (fmt_path(rootfs, n, "%s/rootfs", dir) < 0) return -1;
     if (access(rootfs, F_OK) != 0) {
-        fprintf(stderr, "export: base '%s' khong co rootfs\n", ref);
+        fprintf(stderr, "export: base '%s' has no rootfs\n", ref);
         return -1;
     }
-    printf("export: base %s (%s) -> rootfs tam\n", ref, target);
+    printf("export: base %s (%s) -> temp rootfs\n", ref, target);
     return 0;
 }
 
@@ -348,7 +348,7 @@ static int apply_one(const char *srcroot, const char *dstroot, const struct delt
         join(dst, sizeof dst, dstroot, e->path) < 0) return -1;
     struct stat st;
     if (lstat(src, &st) < 0) {
-        fprintf(stderr, "export: delta thieu file nguon: %s\n", e->path);
+        fprintf(stderr, "export: delta is missing a source file: %s\n", e->path);
         return -1;
     }
     if (e->op == 'M' && S_ISDIR(st.st_mode)) {
@@ -357,7 +357,7 @@ static int apply_one(const char *srcroot, const char *dstroot, const struct delt
     }
     if (rm_rf(dst) < 0) return -1;
     if (ensure_parent(dst) < 0 || cp_a(src, dst) < 0) {
-        fprintf(stderr, "export: khong ap duoc delta cho %s\n", e->path);
+        fprintf(stderr, "export: cannot apply the delta to %s\n", e->path);
         return -1;
     }
     return 0;
@@ -408,7 +408,7 @@ static int guard_native(const char *srcroot, struct delta_list *dl, const char *
         if (lstat(full, &st) < 0 || !S_ISREG(st.st_mode)) continue;
         if (elf_machine(full, a, sizeof a) != 0) continue;
         if (strcmp(a, target) != 0) {
-            fprintf(stderr, "cannot normalize: /%s chua ELF %s (can %s)\n",
+            fprintf(stderr, "cannot normalize: /%s contains ELF %s (need %s)\n",
                     e->path, a, target);
             return -1;
         }
@@ -436,7 +436,7 @@ static int build_exact_delta(const char *base_rootfs, const char *src_rootfs,
         mc_manifest_build(src_rootfs, &ms) < 0) {
         mc_manifest_free(mb);
         mc_manifest_free(ms);
-        fprintf(stderr, "export: khong doc duoc rootfs de tinh delta\n");
+        fprintf(stderr, "export: cannot read the rootfs to compute a delta\n");
         return -1;
     }
     struct collect_ctx c = { .dl = dl, .err = 0 };
@@ -465,7 +465,7 @@ static int fallback_emit(char op, const char *path, void *vctx) {
     if (lstat(full, &st) == 0 && S_ISREG(st.st_mode) &&
         elf_machine(full, a, sizeof a) == 0 && strcmp(a, c->target) != 0) {
         if (mc_manifest_has(c->baseman, path)) return 0; /* base T cung cap */
-        fprintf(stderr, "cannot normalize: /%s chua ELF %s (can %s)\n",
+        fprintf(stderr, "cannot normalize: /%s contains ELF %s (need %s)\n",
                 path, a, c->target);
         c->err = 1;
         return -1;
@@ -490,7 +490,7 @@ static int build_fallback_delta(const char *target_rootfs, const char *srcroot,
     mc_manifest_free(ms);
     if (rc < 0 || c.err) { dl_free(dl); return -1; }
     dl_sort(dl);
-    printf("export: canh bao: image khong co delta, dung fallback diff (best effort)\n");
+    printf("export: warning: image has no delta, falling back to a best-effort diff\n");
     return 0;
 }
 
@@ -526,7 +526,7 @@ static int normalize_image(const char *image, const char *target, const char *ba
     char srcdir[PATH_MAX], sarch[BUF_SIZE_SMALL];
     if (image_dir(image, srcdir, sizeof srcdir) < 0 ||
         dir_arch(srcdir, sarch, sizeof sarch) < 0) {
-        fprintf(stderr, "khong co image '%s'\n", image);
+        fprintf(stderr, "no such image '%s'\n", image);
         return 1;
     }
 
@@ -547,7 +547,7 @@ static int normalize_image(const char *image, const char *target, const char *ba
     char base_rootfs[PATH_MAX];
 
     if (dr < 0) {
-        fprintf(stderr, "export: delta cua '%s' bi hong\n", image);
+        fprintf(stderr, "export: delta of '%s' is broken\n", image);
         return 1;
     }
     if (dr == 0) {
@@ -580,7 +580,7 @@ static int normalize_image(const char *image, const char *target, const char *ba
     if (fmt_path(rootfs, sizeof rootfs, "%s/rootfs", vdir) < 0) { dl_free(&dl); return 1; }
     if (mkdir_p(vdir) < 0 || mkdir_p(rootfs) < 0) { dl_free(&dl); return 1; }
     if (cp_a_contents(base_rootfs, rootfs) < 0) {
-        fprintf(stderr, "export: khong copy duoc base rootfs\n");
+        fprintf(stderr, "export: cannot copy the base rootfs\n");
         dl_free(&dl);
         return 1;
     }
@@ -667,16 +667,16 @@ static int pack_multi(const char *stage, const char *out, struct variant *vars,
         fprintf(stderr, "minicontainer: export: cannot write %s.sha256\n", out);
         return -1;
     }
-    printf("export: %d bien the -> %s\n", n, out);
+    printf("export: %d variants -> %s\n", n, out);
     return 0;
 }
 
 static int usage(const char *argv0) {
     fprintf(stderr,
             "Usage: %s export [--arch=ARCH] [--base=REF] <image>... -o OUT.tar.gz\n"
-            "  --arch=ARCH  arch dich (x86_64/aarch64/armv7l/riscv64); khac arch image\n"
-            "               thi tao base tuong ung + ap delta app\n"
-            "  --base=REF   base dung de normalize (mac dinh: base= trong meta image)\n",
+            "  --arch=ARCH  target arch (x86_64/aarch64/armv7l/riscv64); differs from the image arch\n"
+            "               then create the matching base and apply the app delta\n"
+            "  --base=REF   base used to normalize (default: base= in the image meta)\n",
             argv0);
     return 1;
 }
@@ -693,9 +693,9 @@ int do_export_multi(int argc, char **argv) {
         else if (strncmp(a, "--base=", 7) == 0) base_opt = a + 7;
         else if (!strcmp(a, "--base") && i + 1 < argc) base_opt = argv[++i];
         else if (!strcmp(a, "-o") && i + 1 < argc) out = argv[++i];
-        else if (a[0] == '-') { fprintf(stderr, "export: option la: %s\n", a); return usage(argv[0]); }
+        else if (a[0] == '-') { fprintf(stderr, "export: invalid option: %s\n", a); return usage(argv[0]); }
         else if (n < MAX_VARIANTS) images[n++] = a;
-        else { fprintf(stderr, "export: toi da %d image\n", MAX_VARIANTS); return 1; }
+        else { fprintf(stderr, "export: at most %d images\n", MAX_VARIANTS); return 1; }
     }
     if (!out || n == 0) return usage(argv[0]);
 
@@ -708,7 +708,7 @@ int do_export_multi(int argc, char **argv) {
         char d[PATH_MAX], sarch[BUF_SIZE_SMALL];
         if (image_dir(images[0], d, sizeof d) == 0 && dir_arch(d, sarch, sizeof sarch) == 0) {
             if (strcmp(target, sarch) == 0) {
-                printf("export: %s da la %s, export thuong\n", images[0], target);
+                printf("export: %s is already %s, exporting normally\n", images[0], target);
                 return do_export(images[0], out);
             }
         }
@@ -736,7 +736,7 @@ int do_export_multi(int argc, char **argv) {
     for (int i = 0; i < n; i++) {
         char d[PATH_MAX], sarch[BUF_SIZE_SMALL];
         if (image_dir(images[i], d, sizeof d) < 0 || dir_arch(d, sarch, sizeof sarch) < 0) {
-            fprintf(stderr, "khong co image '%s'\n", images[i]);
+            fprintf(stderr, "no such image '%s'\n", images[i]);
             goto out;
         }
         if (!common[0]) {

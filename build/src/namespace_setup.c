@@ -4,6 +4,40 @@
 #include <linux/capability.h>
 #include <sys/syscall.h>
 
+/* mount_setattr(2) is the fallback when the legacy bind remount is denied in
+ * a user namespace (common for host-owned bind targets on ext4). Prefer the
+ * kernel header when it has it; otherwise fall back to the asm-generic number
+ * used by every architecture this project ships (aarch64, arm, x86_64, i386,
+ * riscv64). Calling the wrong syscall number during setup would be worse than
+ * not having the fallback at all, so refuse to build where 442 is not it. */
+#if defined(__has_include)
+#  if __has_include(<linux/mount.h>)
+#    include <linux/mount.h>
+#    define MC_HAVE_MOUNT_ATTR 1
+#  endif
+#endif
+
+#ifndef SYS_mount_setattr
+#  if defined(__mips__) || defined(__powerpc__) || defined(__powerpc64__) || \
+      defined(__s390__) || defined(__s390x__) || defined(__alpha__) || \
+      defined(__sparc__)
+#    error "SYS_mount_setattr is not asm-generic on this arch; use newer headers"
+#  endif
+#  define SYS_mount_setattr 442
+#endif
+
+#ifndef MC_HAVE_MOUNT_ATTR
+struct mount_attr {
+    unsigned long long attr_set;
+    unsigned long long attr_clr;
+    unsigned long long propagation;
+    unsigned long long userns_fd;
+};
+#  ifndef MOUNT_ATTR_RDONLY
+#    define MOUNT_ATTR_RDONLY 0x00000001ULL
+#  endif
+#endif
+
 static int path_join(char *out, size_t n, const char *dir, const char *name) {
     size_t dl = strlen(dir), nl = strlen(name);
     if (dl + 1 + nl + 1 > n) return -1;
@@ -252,6 +286,59 @@ static int mkdir_in_root(const char *rootfs, const char *dst, mode_t mode) {
     return 0;
 }
 
+/* True when a comma-separated mount option contains exactly `name`. */
+static int opt_has(const char *opts, const char *name) {
+    if (!opts) return 0;
+    size_t n = strlen(name);
+    for (const char *p = opts; *p; ) {
+        const char *e = strchr(p, ',');
+        size_t l = e ? (size_t)(e - p) : strlen(p);
+        if (l == n && strncmp(p, name, n) == 0) return 1;
+        p = e ? e + 1 : p + l;
+    }
+    return 0;
+}
+
+/* Create the final path of a bind mount (pre-chroot with the host rootfs as
+ * base, or after the prefix has been applied with base "/"). Directories use
+ * mkdir_in_root(); file/device sources need a regular-file mount point, not a
+ * directory. The old unconditional mkdir_p() made -v file:/path fail with
+ * ENOTDIR. mkdir_in_root() never follows a symlink, so a symlink inside the
+ * rootfs cannot make us create host paths. */
+static int bind_target_make(const char *base, const char *dst, int src_is_dir) {
+    if (src_is_dir) {
+        if (mkdir_in_root(base, dst, 0755) < 0) return -1;
+        char p[PATH_MAX + BUF_SIZE_SMALL];
+        struct stat st;
+        if (path_join(p, sizeof p, base, dst + (dst[0] == '/')) < 0) return -1;
+        if (lstat(p, &st) < 0 || !S_ISDIR(st.st_mode)) { errno = ENOTDIR; return -1; }
+        return 0;
+    }
+
+    char parent[PATH_MAX];
+    if (strlen(dst) >= sizeof parent) { errno = ENAMETOOLONG; return -1; }
+    snprintf(parent, sizeof parent, "%s", dst);
+    char *slash = strrchr(parent, '/');
+    if (!slash) { errno = EINVAL; return -1; }
+    if (slash == parent) parent[1] = 0;
+    else *slash = 0;
+    if (parent[0] && mkdir_in_root(base, parent, 0755) < 0) return -1;
+
+    char p[PATH_MAX + BUF_SIZE_SMALL];
+    if (path_join(p, sizeof p, base, dst + (dst[0] == '/')) < 0) { errno = ENAMETOOLONG; return -1; }
+    struct stat st;
+    if (lstat(p, &st) == 0) {
+        if (S_ISLNK(st.st_mode)) { errno = ELOOP; return -1; }
+        if (S_ISDIR(st.st_mode)) { errno = EISDIR; return -1; }
+        return 0;
+    }
+    if (errno != ENOENT) return -1;
+    int fd = open(p, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0600);
+    if (fd < 0) return -1;
+    close(fd);
+    return 0;
+}
+
 /* Called in the parent (host root) before clone: mount targets under a
  * root-owned rootfs cannot be created by the mapped-root child. Also makes
  * sure /etc/hosts exists so the child can bind its generated file over it. */
@@ -271,6 +358,8 @@ int namespace_prepare_filesystem(struct cfg *c) {
         fprintf(stderr, "minicontainer: cannot create /dev mount point: %s\n", strerror(errno));
         return -1;
     }
+    c->device_gid_set = 0;
+    c->device_gid = 0;
     for (int i = 0; i < c->nmounts; i++) {
         char buf[PATH_MAX * 3], *type, *src, *dst, *opts;
         if (spec_split(c->mounts[i], buf, sizeof buf, &type, &src, &dst, &opts) < 0) {
@@ -282,7 +371,32 @@ int namespace_prepare_filesystem(struct cfg *c) {
             fprintf(stderr, "minicontainer: unsafe mount destination: %s\n", dst);
             return -1;
         }
-        if (mkdir_in_root(c->rootfs, dst, 0755) < 0) {
+        int is_bind = strcmp(type, "bind") == 0;
+        int src_is_dir = 1;
+        if (is_bind) {
+            struct stat ss;
+            if (src[0] == '\0' || stat(src, &ss) < 0) {
+                fprintf(stderr, "minicontainer: bind source %s: %s\n",
+                        src[0] ? src : "(empty)", src[0] ? strerror(errno) : "empty path");
+                return -1;
+            }
+            src_is_dir = S_ISDIR(ss.st_mode);
+            if (opt_has(opts, "device")) {
+                if (!S_ISCHR(ss.st_mode) && !S_ISBLK(ss.st_mode)) {
+                    fprintf(stderr, "minicontainer: --device source '%s' is not a char/block device\n", src);
+                    return -1;
+                }
+                if (!c->device_gid_set) {
+                    c->device_gid = ss.st_gid;
+                    c->device_gid_set = 1;
+                } else if (c->device_gid != ss.st_gid) {
+                    fprintf(stderr, "minicontainer: --device sources must share one host gid "
+                            "(userns is 1-uid): %s\n", src);
+                    return -1;
+                }
+            }
+        }
+        if (bind_target_make(c->rootfs, dst, src_is_dir) < 0) {
             fprintf(stderr, "minicontainer: cannot create mount point %s: %s\n", dst, strerror(errno));
             return -1;
         }
@@ -307,6 +421,24 @@ int namespace_prepare_filesystem(struct cfg *c) {
     return 0;
 }
 
+static int bind_remount_ro(const char *target) {
+    int legacy_errno = 0;
+    if (mount(NULL, target, NULL, MS_REMOUNT | MS_BIND | MS_RDONLY, NULL) == 0)
+        return 0;
+    legacy_errno = errno;
+
+    struct mount_attr attr;
+    memset(&attr, 0, sizeof attr);
+    attr.attr_set = MOUNT_ATTR_RDONLY;
+    if (syscall(SYS_mount_setattr, AT_FDCWD, target, 0, &attr, sizeof attr) == 0)
+        return 0;
+    int setattr_errno = errno;
+    fprintf(stderr, "minicontainer: remount read-only %s: %s (mount_setattr: %s)\n",
+            target, strerror(legacy_errno), strerror(setattr_errno));
+    errno = setattr_errno;
+    return -1;
+}
+
 static int mount_spec_one(const char *spec, const char *prefix, int mode) {
     char buf[PATH_MAX * 3];
     char *type, *src, *dst, *opts;
@@ -321,6 +453,21 @@ static int mount_spec_one(const char *spec, const char *prefix, int mode) {
     if (!safe_abs_path(dst)) { fprintf(stderr, "minicontainer: unsafe mount destination: %s\n", dst); return -1; }
     if (strcmp(dst, "/proc") == 0 || strcmp(dst, "/dev") == 0 || strcmp(dst, "/sys") == 0)
         return 0;
+
+    struct stat ss;
+    int src_is_dir = 1;
+    if (is_bind) {
+        if (src[0] == '\0' || stat(src, &ss) < 0) {
+            fprintf(stderr, "minicontainer: bind source %s: %s\n",
+                    src[0] ? src : "(empty)", src[0] ? strerror(errno) : "empty path");
+            return -1;
+        }
+        src_is_dir = S_ISDIR(ss.st_mode);
+        if (opt_has(opts, "device") && !S_ISCHR(ss.st_mode) && !S_ISBLK(ss.st_mode)) {
+            fprintf(stderr, "minicontainer: --device source '%s' is not a char/block device\n", src);
+            return -1;
+        }
+    }
 
     unsigned long flags = 0;
     char data[BUF_SIZE_MEDIUM] = "";
@@ -348,11 +495,18 @@ static int mount_spec_one(const char *spec, const char *prefix, int mode) {
         fprintf(stderr, "minicontainer: mount dest too long: %s\n", dst);
         return -1;
     }
-    char dircopy[PATH_MAX * 2];
-    snprintf(dircopy, sizeof dircopy, "%s", target);
-    if (mkdir_p(dircopy) < 0) {
-        fprintf(stderr, "minicontainer: cannot create mount point %s: %s\n", target, strerror(errno));
-        return -1;
+    if (is_bind) {
+        if (bind_target_make("/", target, src_is_dir) < 0) {
+            fprintf(stderr, "minicontainer: cannot create mount point %s: %s\n", target, strerror(errno));
+            return -1;
+        }
+    } else {
+        char dircopy[PATH_MAX * 2];
+        snprintf(dircopy, sizeof dircopy, "%s", target);
+        if (mkdir_p(dircopy) < 0) {
+            fprintf(stderr, "minicontainer: cannot create mount point %s: %s\n", target, strerror(errno));
+            return -1;
+        }
     }
 
     if (is_bind) {
@@ -360,7 +514,8 @@ static int mount_spec_one(const char *spec, const char *prefix, int mode) {
             fprintf(stderr, "minicontainer: mount --bind %s -> %s: %s\n", src, target, strerror(errno));
             return -1;
         }
-        if (flags & MS_RDONLY) mount(NULL, target, NULL, MS_REMOUNT | MS_BIND | MS_RDONLY, NULL);
+        if ((flags & MS_RDONLY) && bind_remount_ro(target) < 0)
+            return -1;
         return 0;
     }
     const char *fstype = type;
@@ -641,6 +796,20 @@ void namespace_prepare_hosts(const struct cfg *c) {
         return;
     }
     fputs("127.0.0.1 localhost\n::1 localhost\n", out);
+
+    /* Self first: python's HTTPServer.server_bind() calls socket.getfqdn(), and
+     * without a hosts entry musl asks the DNS server twice with a 5 s timeout
+     * each, so every python service took ~13 s to start listening on a bridge
+     * netns (found by TEST_10_SUBAGENT task 09). */
+    if (c->name) {
+        char ipf[PATH_MAX + BUF_SIZE_SMALL], self_ip[BUF_SIZE_SMALL] = "";
+        if (fmt_path(ipf, sizeof ipf, STATE_BASE "/%s/ip", c->name) == 0 &&
+            read_small(ipf, self_ip, sizeof self_ip) == 0 && self_ip[0]) {
+            fprintf(out, "%s %s\n", self_ip, c->name);
+            if (c->hostname && *c->hostname && strcmp(c->hostname, c->name) != 0)
+                fprintf(out, "%s %s\n", self_ip, c->hostname);
+        }
+    }
 
     /* Existing rootfs /etc/hosts entries stay valid. */
     char hp[PATH_MAX + BUF_SIZE_SMALL];

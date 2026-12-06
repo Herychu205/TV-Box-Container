@@ -15,6 +15,7 @@
  */
 #include "common.h"
 #include <ctype.h>
+#include <stdarg.h>
 
 #define BUILD_MAX_ENV 32
 #define BUILD_MAX_ARGS 16
@@ -79,19 +80,119 @@ static void key_of(char *out, size_t n, const char *parent, const char *ins) {
     fmt_path(out, n, "%016llx", h);
 }
 
+static unsigned long long fnv_mem(const void *p, size_t n, unsigned long long h) {
+    const unsigned char *c = p;
+    for (size_t i = 0; i < n; i++) { h ^= c[i]; h *= 1099511628211ULL; }
+    return h;
+}
+
+struct ctxname { char name[NAME_MAX + 1]; };
+
+static int ctxname_cmp(const void *a, const void *b) {
+    return strcmp(((const struct ctxname *)a)->name, ((const struct ctxname *)b)->name);
+}
+
+/* Fold one path (directory contents, file bytes, symlink targets) into the
+ * fingerprint. Bounded: at most 64 MiB of file content and 8 MiB per file, so a
+ * huge context cannot make the build slow; anything skipped is still folded as
+ * "skipped" together with its size. */
+static void ctx_fold(const char *path, unsigned long long *h, long *budget) {
+    struct stat st;
+    if (lstat(path, &st) < 0) { *h = fnv("missing", *h); return; }
+    char meta[128];
+    snprintf(meta, sizeof meta, "m%o,s%lld", (unsigned)st.st_mode, (long long)st.st_size);
+    *h = fnv_mem(meta, strlen(meta), *h);
+    if (S_ISLNK(st.st_mode)) {
+        char t[PATH_MAX];
+        ssize_t r = readlink(path, t, sizeof t - 1);
+        if (r > 0) *h = fnv_mem(t, (size_t)r, *h);
+        return;
+    }
+    if (S_ISDIR(st.st_mode)) {
+        DIR *d = opendir(path);
+        if (!d) return;
+        struct ctxname *v = NULL;
+        size_t n = 0, cap = 0;
+        struct dirent *e;
+        while ((e = readdir(d))) {
+            if (!strcmp(e->d_name, ".") || !strcmp(e->d_name, "..")) continue;
+            if (n == cap) {
+                cap = cap ? cap * 2 : 32;
+                struct ctxname *nv = realloc(v, cap * sizeof *v);
+                if (!nv) break;
+                v = nv;
+            }
+            snprintf(v[n].name, sizeof v[n].name, "%s", e->d_name);
+            n++;
+        }
+        closedir(d);
+        if (n > 1) qsort(v, n, sizeof *v, ctxname_cmp);
+        for (size_t i = 0; i < n; i++) {
+            char child[PATH_MAX];
+            *h = fnv(v[i].name, *h);
+            if (fmt_path(child, sizeof child, "%s/%s", path, v[i].name) == 0)
+                ctx_fold(child, h, budget);
+        }
+        free(v);
+        return;
+    }
+    if (!S_ISREG(st.st_mode)) return;
+    if (*budget <= 0 || st.st_size > (8L << 20)) { *h = fnv("skipped", *h); return; }
+    int fd = open(path, O_RDONLY | O_CLOEXEC);
+    if (fd < 0) { *h = fnv("unreadable", *h); return; }
+    static char buf[BUF_SIZE_LARGE];
+    ssize_t r;
+    while ((r = read(fd, buf, sizeof buf)) > 0) {
+        *h = fnv_mem(buf, (size_t)r, *h);
+        *budget -= r;
+        if (*budget <= 0) break;
+    }
+    close(fd);
+}
+
+/* Fingerprint of the build context. RUN layers are cached by the chain of
+ * instruction text, so without this every Dockerfile that copies *different*
+ * files but runs the *same* RUN command would replay the same cached layer and
+ * silently overwrite the copied files (found by TEST_10_SUBAGENT task 03). */
+static void ctx_fingerprint(const char *context, char *out, size_t n) {
+    unsigned long long h = 1469598103934665603ULL;
+    long budget = 64L << 20;
+    ctx_fold(context, &h, &budget);
+    fmt_path(out, n, "%016llx", h);
+}
+
 /* Copy src -> dst with cp -a (preserves modes/symlinks/xattrs best effort). */
 static int copy_path(const char *src, const char *dst) {
     char *const av[] = { "/usr/bin/cp", "-a", (char *)src, (char *)dst, NULL };
     return run_wait(av);
 }
 
-/* Run a shell command inside rootfs (private mount ns: proc + /dev). */
+/* Run a shell command inside rootfs (private mount ns: proc + /dev).
+ *
+ * DNS: the host's /etc/resolv.conf is bind-mounted over the rootfs copy for the
+ * duration of the RUN, so a package install can resolve names. It used to be
+ * copied in, which silently overwrote whatever the Dockerfile had COPY'ed and
+ * made the built image depend on the build host's DNS (found by
+ * TEST_10_SUBAGENT task 09: an image that shipped "nameserver 127.0.0.1" came
+ * out with the box's systemd-resolved stub and every bridge container then
+ * waited ~20 s in socket.getfqdn()). */
 static int run_in_rootfs(struct bstate *b, const char *cmd) {
+    char rcf[PATH_MAX];
+    int created_dns = 0;
+    if (fmt_path(rcf, sizeof rcf, "%s/etc/resolv.conf", b->rootfs) == 0) {
+        char dir[PATH_MAX];
+        fmt_path(dir, sizeof dir, "%s/etc", b->rootfs);
+        mkdir(dir, 0755);
+        if (access(rcf, F_OK) != 0) {
+            int fd = open(rcf, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, 0644);
+            if (fd >= 0) { close(fd); created_dns = 1; }
+        }
+    }
     pid_t p = fork();
-    if (p < 0) return -1;
+    if (p < 0) { if (created_dns) unlink(rcf); return -1; }
     if (p == 0) {
         if (unshare(CLONE_NEWNS) < 0) {
-            fprintf(stderr, "minicontainer: build: RUN can root (unshare: %s)\n", strerror(errno));
+            fprintf(stderr, "minicontainer: build: RUN needs root (unshare: %s)\n", strerror(errno));
             _exit(125);
         }
         mount(NULL, "/", NULL, MS_REC | MS_PRIVATE, NULL);
@@ -108,26 +209,9 @@ static int run_in_rootfs(struct bstate *b, const char *cmd) {
             fprintf(stderr, "minicontainer: build: bind /dev: %s\n", strerror(errno));
             _exit(125);
         }
-        fmt_path(rc, sizeof rc, "%s/etc", b->rootfs);
-        mkdir(rc, 0755);
-        fmt_path(rc, sizeof rc, "%s/etc/resolv.conf", b->rootfs);
-        /* Keep a real nameserver already shipped in the rootfs (e.g. via COPY):
-         * the host often uses 127.0.0.53/127.0.0.11, which the runtime rejects. */
-        int have_dns = 0;
-        {
-            FILE *rf = fopen(rc, "r");
-            if (rf) {
-                char rb[512] = "";
-                size_t rn = fread(rb, 1, sizeof rb - 1, rf);
-                fclose(rf);
-                rb[rn] = '\0';
-                have_dns = strstr(rb, "nameserver") && !strstr(rb, "127.0.0.");
-            }
-        }
-        if (!have_dns) {
-            char *const cpa[] = { "/usr/bin/cp", "-f", "/etc/resolv.conf", rc, NULL };
-            run_wait(cpa);                   /* best effort: DNS for RUN */
-        }
+        (void)rc;
+        /* Bind, do not copy: the image must keep the file the Dockerfile shipped. */
+        mount("/etc/resolv.conf", rcf, NULL, MS_BIND, NULL);
         if (chroot(b->rootfs) < 0) {
             fprintf(stderr, "minicontainer: build: chroot: %s\n", strerror(errno));
             _exit(125);
@@ -145,6 +229,7 @@ static int run_in_rootfs(struct bstate *b, const char *cmd) {
     }
     int st = 0;
     while (waitpid(p, &st, 0) < 0 && errno == EINTR) {}
+    if (created_dns) unlink(rcf);
     return WIFEXITED(st) ? WEXITSTATUS(st) : -1;
 }
 
@@ -290,6 +375,17 @@ static int split_words(const char *s, char *out[], int max, char *storage, size_
     return n;
 }
 
+
+/* Bounded append for the small JSON blobs written at the end of a build. */
+static void jcat(char *dst, size_t n, size_t *o, const char *fmt, ...) {
+    if (*o + 1 >= n) return;
+    va_list ap;
+    va_start(ap, fmt);
+    int r = vsnprintf(dst + *o, n - *o, fmt, ap);
+    va_end(ap);
+    if (r > 0) *o += (size_t)r < (n - *o) ? (size_t)r : (n - *o - 1);
+}
+
 int do_build(int argc, char **argv) {
     const char *tag = NULL, *file = "Dockerfile", *context = ".", *platform = NULL;
     int no_cache = 0;
@@ -418,7 +514,10 @@ int do_build(int argc, char **argv) {
 		rc = 1;
 		break;
 	}
-	fmt_path(b.base_key, sizeof b.base_key, "%s", name);
+	char ctxfp[32], basek[32];
+	ctx_fingerprint(context, ctxfp, sizeof ctxfp);
+	key_of(basek, sizeof basek, name, ctxfp);
+	fmt_path(b.base_key, sizeof b.base_key, "%s", basek);
             have_base = 1;
             /* Without an explicit --platform the image inherits the base arch,
              * so building an aarch64 base on x86_64 stays aarch64. */
@@ -495,8 +594,8 @@ int do_build(int argc, char **argv) {
             if (st != 0) {
                 fprintf(stderr, "minicontainer: build: RUN failed (exit %d)\n", st);
                 if (strcmp(b.arch, MC_ARCH) != 0)
-                    fprintf(stderr, "minicontainer: build: image la %s, may nay la %s — can"
-                                    " binfmt_misc + qemu-%s de chay RUN (xem P3.8)\n",
+                    fprintf(stderr, "minicontainer: build: image is %s, this machine is %s - needs"
+                                    " binfmt_misc + qemu-%s to run RUN steps (see P3.8)\n",
                             b.arch, MC_ARCH, b.arch);
                 rc = 1;
                 break;
@@ -637,6 +736,30 @@ int do_build(int argc, char **argv) {
 		strncat(line2, bl, sizeof(line2) - strlen(line2) - 1);
 	}
     write_file(meta, line2);
+
+    /* config.json: OCI-style config, so save/load/export keep CMD and ENV.
+     * Without it "minicontainer save" failed outright on every image built
+     * here (found by build/test-claims.sh C1). */
+    {
+        char cfg[BUF_SIZE_HUGE];
+        size_t co = 0;
+        jcat(cfg, sizeof cfg, &co, "{\"architecture\":\"%s\",\"os\":\"linux\",\"config\":{\"Env\":[", b.arch);
+        for (int i = 0; i < b.nenv; i++) jcat(cfg, sizeof cfg, &co, "%s\"%s\"", i ? "," : "", b.env[i]);
+        jcat(cfg, sizeof cfg, &co, "],\"Cmd\":[");
+        int first = 1;
+        for (int pass = 0; pass < 2; pass++) {
+            char **arr = pass == 0 ? b.entry : b.cmd;
+            int n = pass == 0 ? b.nentry : b.ncmd;
+            for (int i = 0; i < n; i++) {
+                jcat(cfg, sizeof cfg, &co, "%s\"%s\"", first ? "" : ",", arr[i]);
+                first = 0;
+            }
+        }
+        jcat(cfg, sizeof cfg, &co, "]}}\n");
+        fmt_path(path, sizeof path, "%s/config.json", dir);
+        write_file(path, cfg);
+    }
+
     printf("build: %s -> %s (%s)\n", ref, name, b.arch);
     printf("  run: minicontainer run --image=%s\n", name);
     mc_manifest_free(b.base_man); b.base_man = NULL;

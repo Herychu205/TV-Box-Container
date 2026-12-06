@@ -24,7 +24,7 @@
 #include <linux/seccomp.h>
 
 #define STACK_SIZE (1024 * 1024)
-#define MC_VERSION "2.1.0"
+#define MC_VERSION "2.2.0"
 
 /* Compile-time target arch/libc — used by `--version`, `check`, `sdk pack` and
  * the rootfs arch guard in run.c. Keep in sync with generate_seccomp.py. */
@@ -125,6 +125,8 @@ struct cfg {
     const char *user;    /* --user UID[:GID] */
     char **mounts;       /* P1.5: type:source:dest[:opts] */
     int nmounts;
+    gid_t device_gid;    /* host gid mapped to container gid 0 for --device */
+    int device_gid_set;  /* 1 when a --device mount needs group access */
     int seccomp_mode;   /* 0=default deny-list, 1=strict allow-list, 2=off */
     char **publish;      /* "hostport:containerport", NULL-terminated */
     int npublish;
@@ -180,7 +182,7 @@ void install_filter (void);
 void install_filter_strict(void);
 
 int child_fn(void *arg);
-void userns_map(pid_t child);
+void userns_map(pid_t child, const struct cfg *c);
 
 /* cgroup v2 API */
 int cgroup_v2_create(const struct cgroup_v2_cfg *cfg, char *cgdir, size_t cgdir_len);
@@ -200,6 +202,8 @@ int cgroup_empty(const char *cgdir);
 int do_run(struct cfg *c);
 int do_pull(int argc, char **argv);
 int do_wizard(int argc, char **argv);
+int do_menu(int argc, char **argv);
+int do_setup(int argc, char **argv);
 int do_sdk(int argc, char **argv);
 
 int do_stats(const char *id, int json);
@@ -207,15 +211,14 @@ int do_ps(int json);
 int do_stop(const char *id, int timeout);
 int do_rm(const char *id, int force);
 int do_gc(int dry);
+int do_gc_all(int dry);
 int do_inspect(const char *id, int json);
 int do_start(const char *id);
 int do_cp(const char *src, const char *dst);
 
 /* P4: A/B rootfs update + rollback + delta, watchdog, metrics, compose-lite. */
-int do_update_cli(int argc, char **argv);
 int do_watchdog(int argc, char **argv);
 int do_metrics(int argc, char **argv);
-int do_compose(int argc, char **argv);
 void journal_event(const char *fmt, ...);
 int state_save_run_config(const char *dir, const struct cfg *c);
 int state_open_pid(const char *id, pid_t *pid, char *dir, size_t dirn);
@@ -277,7 +280,10 @@ int oci_to_argv(const char *bundle, char **av, int maxav);
 void parse_args(int argc, char **argv, struct cfg *c);
 void print_usage(const char *prog);
 void print_run_help(const char *prog);
+void print_docker_help(const char *prog);
+int do_docker(int argc, char **argv);
 void print_wizard_help(const char *prog);
+void print_menu_help(const char *prog);
 
 int valid_name(const char *s);
 int run_wait(char *const av[]);

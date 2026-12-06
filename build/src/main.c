@@ -8,7 +8,7 @@ static int print_version(int json) {
     if (json)
         printf("{\"version\":\"%s\",\"arch\":\"%s\",\"libc\":\"%s\",\"static\":true,"
                "\"features\":[\"namespaces\",\"cgroup-v2\",\"seccomp\",\"bridge\","
-               "\"registry-pull\",\"compose\",\"ab-update\",\"metrics\",\"watchdog\"]}\n",
+               "\"registry-pull\",\"ship\",\"metrics\",\"watchdog\"]}\n",
                VERSION, MC_ARCH, MC_LIBC);
     else
         printf("minicontainer %s (%s, %s, static)\n", VERSION, MC_ARCH, MC_LIBC);
@@ -38,9 +38,17 @@ int main(int argc, char **argv) {
     if (argc >= 2 && strcmp(argv[1], "help") == 0) {
         if (argc >= 3 && strcmp(argv[2], "run") == 0) print_run_help(argv[0]);
         else if (argc >= 3 && strcmp(argv[2], "wizard") == 0) print_wizard_help(argv[0]);
+        else if (argc >= 3 && strcmp(argv[2], "menu") == 0) print_menu_help(argv[0]);
+        else if (argc >= 3 && strcmp(argv[2], "docker") == 0) print_docker_help(argv[0]);
         else print_usage(argv[0]);
         return 0;
     }
+    if (argc >= 2 && strcmp(argv[1], "menu") == 0)
+        return do_menu(argc, argv);
+    if (argc >= 2 && strcmp(argv[1], "setup") == 0)
+        return do_setup(argc, argv);
+    if (argc >= 2 && strcmp(argv[1], "docker") == 0)
+        return do_docker(argc, argv);
     if (argc >= 2 && strcmp(argv[1], "wizard") == 0)
         return do_wizard(argc, argv);
     if (argc >= 2 && strcmp(argv[1], "check") == 0) {
@@ -51,12 +59,9 @@ int main(int argc, char **argv) {
         }
         return do_check(json);
     }
-    if (argc >= 3 && (strcmp(argv[1], "update") == 0 || strcmp(argv[1], "watchdog") == 0 ||
-                      strcmp(argv[1], "metrics") == 0 || strcmp(argv[1], "compose") == 0)) {
-        if (strcmp(argv[1], "update") == 0) return do_update_cli(argc, argv);
+    if (argc >= 3 && (strcmp(argv[1], "watchdog") == 0 || strcmp(argv[1], "metrics") == 0)) {
         if (strcmp(argv[1], "watchdog") == 0) return do_watchdog(argc, argv);
-        if (strcmp(argv[1], "metrics") == 0) return do_metrics(argc, argv);
-        return do_compose(argc, argv);
+        return do_metrics(argc, argv);
     }
     if (argc >= 3 && strcmp(argv[1], "sdk") == 0)
         return do_sdk(argc, argv);
@@ -136,12 +141,13 @@ int main(int argc, char **argv) {
         return 1;
     }
     if (argc >= 2 && strcmp(argv[1], "gc") == 0) {
-        int dry = 0;
+        int dry = 0, all = 0;
         for (int i = 2; i < argc; i++) {
-            if (strcmp(argv[i], "--dry-run") == 0) dry = 1;
-            else { fprintf(stderr, "Usage: %s gc [--dry-run]\n", argv[0]); return 1; }
+            if (!strcmp(argv[i], "--dry-run")) dry = 1;
+            else if (!strcmp(argv[i], "--all")) all = 1;
+            else { fprintf(stderr, "Usage: %s gc [--dry-run] [--all]\n", argv[0]); return 1; }
         }
-        return do_gc(dry);
+        return all ? do_gc_all(dry) : do_gc(dry);
     }
     if (argc >= 2 && strcmp(argv[1], "logs") == 0) {
         int follow = 0, tail = 0;
@@ -156,22 +162,28 @@ int main(int argc, char **argv) {
         return do_logs(id, follow, tail);
     }
     if (argc >= 2 && strcmp(argv[1], "stop") == 0) {
-        int timeout = 3;
-        const char *id = NULL;
+        /* stop a b c - several ids, like docker */
+        int timeout = 3, nid = 0, rc = 0;
+        const char *ids[32];
         for (int i = 2; i < argc; i++) {
             if (strcmp(argv[i], "--timeout") == 0 && i + 1 < argc) timeout = atoi(argv[++i]);
-            else if (!id) id = argv[i];
+            else if (nid < 32) ids[nid++] = argv[i];
         }
-        if (!id) { fprintf(stderr, "Usage: %s stop [--timeout N] <id>\n", argv[0]); return 1; }
-        return do_stop(id, timeout);
+        if (!nid) { fprintf(stderr, "Usage: %s stop [--timeout N] <id>...\n", argv[0]); return 1; }
+        for (int i = 0; i < nid; i++) if (do_stop(ids[i], timeout) != 0) rc = 1;
+        return rc;
     }
     if (argc >= 2 && strcmp(argv[1], "rm") == 0) {
-        int force = 0;
-        const char *id = NULL;
-        if (argc >= 4 && strcmp(argv[2], "-f") == 0) { force = 1; id = argv[3]; }
-        else if (argc >= 3) id = argv[2];
-        if (!id) { fprintf(stderr, "Usage: %s rm [-f] <id>\n", argv[0]); return 1; }
-        return do_rm(id, force);
+        /* rm [-f] a b c - several ids, like docker */
+        int force = 0, nid = 0, rc = 0;
+        const char *ids[32];
+        for (int i = 2; i < argc; i++) {
+            if (!strcmp(argv[i], "-f") || !strcmp(argv[i], "--force")) force = 1;
+            else if (nid < 32) ids[nid++] = argv[i];
+        }
+        if (!nid) { fprintf(stderr, "Usage: %s rm [-f] <id>...\n", argv[0]); return 1; }
+        for (int i = 0; i < nid; i++) if (do_rm(ids[i], force) != 0) rc = 1;
+        return rc;
     }
     if (argc >= 3 && strcmp(argv[1], "oci-run") == 0) {
         static char *av[40];
@@ -188,12 +200,17 @@ int main(int argc, char **argv) {
         }
         return do_inspect(argv[2], json);
     }
-    if (argc == 3 && strcmp(argv[1], "start") == 0)
-        return do_start(argv[2]);
-    if (argc == 3 && strcmp(argv[1], "restart") == 0) {
-        int rc = do_stop(argv[2], 3);
-        if (rc != 0) return rc;
-        return do_start(argv[2]);
+    if (argc >= 3 && strcmp(argv[1], "start") == 0) {
+        int rc = 0;
+        for (int i = 2; i < argc; i++) if (do_start(argv[i]) != 0) rc = 1;
+        return rc;
+    }
+    if (argc >= 3 && strcmp(argv[1], "restart") == 0) {
+        int rc = 0;
+        for (int i = 2; i < argc; i++) {
+            if (do_stop(argv[i], 3) != 0 || do_start(argv[i]) != 0) rc = 1;
+        }
+        return rc;
     }
     if (argc == 4 && strcmp(argv[1], "cp") == 0)
         return do_cp(argv[2], argv[3]);
@@ -219,12 +236,24 @@ int main(int argc, char **argv) {
         return 1;
     }
     if (argc == 1) {
-        if (isatty(STDIN_FILENO)) return do_wizard(argc, argv);
+        if (isatty(STDIN_FILENO) && isatty(STDOUT_FILENO)) return do_menu(argc, argv);
         print_usage(argv[0]);
         return 1;
     }
     if (argc == 2 && strcmp(argv[1], "run") == 0) {
         print_run_help(argv[0]);
+        return 1;
+    }
+    /* Two commands were deliberately removed in 2.2.0; say so instead of
+     * falling through to `run` and complaining about --rootfs. */
+    if (argc >= 2 && (strcmp(argv[1], "update") == 0 || strcmp(argv[1], "compose") == 0)) {
+        fprintf(stderr,
+                "minicontainer: `%s` is not part of this build.\n"
+                "  A/B rootfs updates and the compose subset were removed in 2.2.0.\n"
+                "  - update the binary:      the menu entry `Update` (or install.sh)\n"
+                "  - several services:       start one container each with `run -d`,\n"
+                "                            or use `docker run ...` (the facade translates flags)\n"
+                "  - move an app to a box:   `export --arch=...` / `import` (menu: Ship)\n", argv[1]);
         return 1;
     }
     struct cfg c = { .ram = -1, .cpu = -1, .pids = 64, .io = -1, .max_disk = -1, .detach = 0, .name = NULL,

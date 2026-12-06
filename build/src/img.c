@@ -259,7 +259,7 @@ picked: {
             goto out;
         }
     } else {
-        fprintf(stderr, "minicontainer: load: %s khong co manifest.json hay index.json\n", stage);
+        fprintf(stderr, "minicontainer: load: %s has neither manifest.json nor index.json\n", stage);
         goto out;
     }
 
@@ -362,7 +362,7 @@ picked: {
         printf("image: %s -> %s (%s, %d layer%s)\n", ref, name,
                arch[0] ? arch : MC_ARCH, nlayers, nlayers == 1 ? "" : "s");
         if (arch[0] && strcmp(arch, MC_ARCH) != 0)
-            fprintf(stderr, "minicontainer: load: canh bao: image la %s, may nay la %s\n", arch, MC_ARCH);
+            fprintf(stderr, "minicontainer: load: warning: image is %s, this machine is %s\n", arch, MC_ARCH);
         free(js); free(t);
     } else {
         fprintf(stderr, "minicontainer: load: cannot parse stored config.json\n");
@@ -387,7 +387,7 @@ int img_save(const char *name, const char *out) {
     if (!valid_name(name)) { fprintf(stderr, "invalid image name\n"); return 1; }
     char dir[PATH_MAX];
     if (fmt_path(dir, sizeof dir, "%s/images/%s", img_base(), name) < 0 || access(dir, F_OK) != 0) {
-        fprintf(stderr, "khong co image '%s'\n", name);
+        fprintf(stderr, "no such image '%s'\n", name);
         return 1;
     }
     char stage[] = "/var/tmp/mc-save-XXXXXX";
@@ -396,6 +396,13 @@ int img_save(const char *name, const char *out) {
     fmt_path(blobs, sizeof blobs, "%s/blobs/sha256", stage);
     fmt_path(rootfs, sizeof rootfs, "%s/rootfs", dir);
     fmt_path(cfg, sizeof cfg, "%s/config.json", dir);
+    /* Older images (and images built before 2.2.1) may have no config.json; save
+     * must not fail on them, so write a minimal one next to argv/env. */
+    if (access(cfg, R_OK) != 0) {
+        char mini[BUF_SIZE_MEDIUM];
+        snprintf(mini, sizeof mini, "{\"architecture\":\"%s\",\"os\":\"linux\",\"config\":{}}\n", MC_ARCH);
+        write_file(cfg, mini);
+    }
     char *const mkd[] = { "/usr/bin/mkdir", "-p", blobs, NULL };
     if (run_wait(mkd) != 0) { fprintf(stderr, "minicontainer: save: mkdir failed\n"); return 1; }
 
@@ -458,7 +465,7 @@ int do_images(int json) {
     DIR *d = opendir(base);
     if (!d) {
         if (json) printf("[]\n");
-        else printf("(chua co image nao)\n");
+        else printf("(no images yet)\n");
         return 0;
     }
     struct dirent *e;
@@ -496,7 +503,7 @@ int do_images(int json) {
     }
     closedir(d);
     if (json) printf("]\n");
-    else if (count == 0) printf("(chua co image nao)\n");
+    else if (count == 0) printf("(no images yet)\n");
     return 0;
 }
 
@@ -505,7 +512,7 @@ int do_rmi(const char *name) {
     char dir[PATH_MAX];
     fmt_path(dir, sizeof dir, "%s/images/%s", img_base(), name);
     if (access(dir, F_OK) != 0) {
-        fprintf(stderr, "khong co image '%s'\n", name);
+        fprintf(stderr, "no such image '%s'\n", name);
         return 1;
     }
     /* Refuse while a container uses this rootfs. */
@@ -519,7 +526,7 @@ int do_rmi(const char *name) {
             char rf[PATH_MAX + 16], buf[PATH_MAX];
             fmt_path(rf, sizeof rf, STATE_BASE "/%s/rootfs", e->d_name);
             if (read_small(rf, buf, sizeof buf) == 0 && strcmp(buf, want) == 0) {
-                fprintf(stderr, "image '%s' dang duoc container '%s' dung\n", name, e->d_name);
+                fprintf(stderr, "image '%s' is in use by container '%s'\n", name, e->d_name);
                 closedir(sd);
                 return 1;
             }

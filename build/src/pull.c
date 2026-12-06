@@ -252,7 +252,7 @@ int do_pull(int argc, char **argv) {
     if (offline) {
         const char *d = (offdir && *offdir) ? offdir : profile;
         if (!d) {
-            fprintf(stderr, "minicontainer: pull: --offline can duong dan toi OCI layout\n");
+            fprintf(stderr, "minicontainer: pull: --offline needs a path to an OCI layout\n");
             return 1;
         }
         return img_install(d, NULL);
@@ -339,7 +339,7 @@ int do_pull(int argc, char **argv) {
             return 1;
         }
         if (fetch(sigurl, sigdst) < 0) {
-            fprintf(stderr, "minicontainer: pull: --require-signature nhung khong tai duoc %s\n", sigurl);
+            fprintf(stderr, "minicontainer: pull: --require-signature, but %s is not downloadable\n", sigurl);
             unlink(pkg);
             return 1;
         }

@@ -30,7 +30,7 @@ static int ask(const char *prompt, const char *def, char *out, size_t n) {
         if (!line[0] && def) copy_trunc(out, n, def);
         else copy_trunc(out, n, line);
         if (out[0]) return 0;
-        printf("  -> khong duoc de trong\n");
+        printf("  -> cannot be empty\n");
     }
 }
 
@@ -57,23 +57,23 @@ static int ask_yesno(const char *prompt, int def) {
         if (!line[0]) return def;
         if (!strcmp(line, "y") || !strcmp(line, "Y") || !strcmp(line, "yes")) return 1;
         if (!strcmp(line, "n") || !strcmp(line, "N") || !strcmp(line, "no")) return 0;
-        printf("  -> tra loi y hoac n\n");
+        printf("  -> answer y or n\n");
     }
 }
 
 static int choose(const char *title, const char *const *opts, int n, int def) {
     printf("\n%s\n", title);
     for (int i = 0; i < n; i++)
-        printf("  %d) %s%s\n", i + 1, opts[i], i + 1 == def ? "  (mac dinh)" : "");
+        printf("  %d) %s%s\n", i + 1, opts[i], i + 1 == def ? "  (default)" : "");
     char d[16];
     snprintf(d, sizeof d, "%d", def);
     for (;;) {
         char line[32];
-        if (ask("Chon", d, line, sizeof line) < 0) return -1;
+        if (ask("Choose", d, line, sizeof line) < 0) return -1;
         char *end = NULL;
         long v = strtol(line, &end, 10);
         if (end && *end == 0 && v >= 1 && v <= n) return (int)v;
-        printf("  -> chon tu 1 den %d\n", n);
+        printf("  -> pick a number from 1 to %d\n", n);
     }
 }
 
@@ -116,17 +116,17 @@ static int ask_image(char *out, size_t n) {
     do_images(0);
     for (;;) {
         char ref[WIZ_LINE], alias[WIZ_NAME_LEN];
-        if (ask("Chon image (ten tren bang, hoac ref de pull)", "", ref, sizeof ref) < 0) return -1;
+        if (ask("Image (a name from the table, or a ref to pull)", "", ref, sizeof ref) < 0) return -1;
         if (!ref[0]) continue;
         if (image_exists(ref)) { copy_trunc(out, n, ref); return 0; }
         norm_ref(ref, alias, sizeof alias);
         if (image_exists(alias)) { copy_trunc(out, n, alias); return 0; }
-        printf("  Image '%s' chua co trong kho.\n", ref);
+        printf("  Image '%s' is not in the store yet.\n", ref);
         if (!ask_yesno("  Pull ngay?", 1)) continue;
         char *pargv[] = { "minicontainer", "pull", ref, NULL };
-        if (do_pull(3, pargv) != 0) { printf("  Pull that bai.\n"); return -1; }
+        if (do_pull(3, pargv) != 0) { printf("  Pull failed.\n"); return -1; }
         if (!image_exists(alias)) {
-            printf("  Da pull nhung khong thay image '%s'.\n", alias);
+            printf("  Pulled, but image '%s' did not appear.\n", alias);
             return -1;
         }
         copy_trunc(out, n, alias);
@@ -136,8 +136,8 @@ static int ask_image(char *out, size_t n) {
 
 static int ask_ram(long *out) {
     static const char *const opts[] = {
-        "32M  - rat nhe", "64M  - nhe (khuyen nghi)",
-        "128M - trung binh", "256M - app lon", "Tu nhap"
+        "32M  - very light", "64M  - light (recommended)",
+        "128M - medium", "256M - large app", "Enter manually"
     };
     int c = choose("RAM", opts, 5, 2);
     if (c < 0) return -1;
@@ -148,14 +148,14 @@ static int ask_ram(long *out) {
         if (ask("RAM (vd 64M, 1G)", "64M", b, sizeof b) < 0) return -1;
         long v = parse_bytes(b);
         if (v >= (8L << 20) && v <= (4L << 30)) { *out = v; return 0; }
-        printf("  -> RAM phai tu 8M den 4G\n");
+        printf("  -> RAM must be between 8M and 4G\n");
     }
 }
 
 static int ask_cpu(int *out) {
     static const char *const opts[] = {
-        "20%  - nen, tiet kiem", "50%  - can bang (khuyen nghi)",
-        "100% - toi da", "Tu nhap"
+        "20%  - background, power saving", "50%  - balanced (recommended)",
+        "100% - maximum", "Enter manually"
     };
     int c = choose("CPU", opts, 4, 2);
     if (c < 0) return -1;
@@ -167,15 +167,15 @@ static int ask_cpu(int *out) {
         char *end = NULL;
         long v = strtol(b, &end, 10);
         if (end && *end == 0 && v >= 1 && v <= 100) { *out = (int)v; return 0; }
-        printf("  -> chon 1..100\n");
+        printf("  -> pick 1..100\n");
     }
 }
 
 static int ask_net(const char **out) {
     static const char *const opts[] = {
-        "host     - don gian, dung port truc tiep",
-        "isolated - khong co mang",
-        "bridge   - NAT, can publish port"
+        "host     - simplest, ports used directly",
+        "isolated - no network",
+        "bridge   - NAT, needs published ports"
     };
     static const char *const names[] = { "host", "isolated", "bridge" };
     int c = choose("Mang", opts, 3, 1);
@@ -194,22 +194,22 @@ static int valid_publish(const char *s) {
 }
 
 static int ask_volume(char *spec, size_t n) {
-    if (!ask_yesno("\n[6/7] Volume - gan de giu du lieu?", 0)) return 0;
+    if (!ask_yesno("\n[6/7] Volume - mount one to keep data?", 0)) return 0;
     char host[PATH_MAX], ctr[PATH_MAX];
     for (;;) {
-        if (ask("Thu muc tren host (Enter bo qua)", "", host, sizeof host) < 0) return -1;
+        if (ask("Host directory (Enter to skip)", "", host, sizeof host) < 0) return -1;
         if (!host[0]) return 0;
         struct stat st;
         if (host[0] != '/' || stat(host, &st) != 0 || !S_ISDIR(st.st_mode)) {
-            printf("  -> phai la thu muc tuyet doi da ton tai\n");
+            printf("  -> must be an existing absolute directory\n");
             continue;
         }
         break;
     }
     for (;;) {
-        if (ask("Thu muc trong container", "/data", ctr, sizeof ctr) < 0) return -1;
+        if (ask("Directory inside the container", "/data", ctr, sizeof ctr) < 0) return -1;
         if (ctr[0] == '/' && ctr[1]) break;
-        printf("  -> phai la duong dan tuyet doi, vd /data\n");
+        printf("  -> must be an absolute path, e.g. /data\n");
     }
     snprintf(spec, n, "bind:%s:%s", host, ctr);
     return 0;
@@ -217,12 +217,12 @@ static int ask_volume(char *spec, size_t n) {
 
 void print_wizard_help(const char *prog) {
     printf("Usage: %s wizard\n\n"
-           "Tra loi vai cau hoi de tao container, khong can nho flag:\n"
-           "  - chon image co san hoac pull image moi\n"
-           "  - RAM/CPU theo preset\n"
-           "  - host/isolated/bridge, port, volume\n"
-           "  - xem tom tat va xac nhan truoc khi chay\n\n"
-           "Vi du:\n  %s wizard\n  %s   # goi wizard khi khong co tham so\n",
+           "Answer a few questions to create a container, no flags to memorise:\n"
+           "  - pick an image already in the store, or pull a new one\n"
+           "  - RAM/CPU presets\n"
+           "  - host/isolated/bridge, ports, volumes\n"
+           "  - review a summary and confirm before running\n\n"
+           "Examples:\n  %s wizard\n  %s   # opens the menu when run without arguments\n",
            prog, prog, prog);
 }
 
@@ -233,7 +233,7 @@ int do_wizard(int argc, char **argv) {
     }
 
     printf("\n=== minicontainer wizard ===\n");
-    printf("Tra loi vai cau hoi; Enter de dung mac dinh, Ctrl-C de thoat.\n");
+    printf("Answer a few questions; Enter accepts the default, Ctrl-C quits.\n");
 
     char image[WIZ_NAME_LEN];
     if (ask_image(image, sizeof image) < 0) return 1;
@@ -243,8 +243,8 @@ int do_wizard(int argc, char **argv) {
     if (state_exists(ndef)) snprintf(ndef, sizeof ndef, "%s-2", image);
     for (;;) {
         if (ask("\n[2/7] Ten container", ndef, name, sizeof name) < 0) return 1;
-        if (!wiz_valid_name(name)) { printf("  -> ten chi gom chu, so, . _ -\n"); continue; }
-        if (state_exists(name)) { printf("  -> ten nay dang duoc dung, chon ten khac\n"); continue; }
+        if (!wiz_valid_name(name)) { printf("  -> the name may only use letters, digits, . _ -\n"); continue; }
+        if (state_exists(name)) { printf("  -> that name is in use, pick another\n"); continue; }
         break;
     }
 
@@ -256,9 +256,9 @@ int do_wizard(int argc, char **argv) {
     char pub[64] = "";
     if (!strcmp(net, "bridge")) {
         for (;;) {
-            if (ask_opt("\n[5/7] Cong host:container (Enter bo qua)", "", pub, sizeof pub) < 0) return 1;
+            if (ask_opt("\n[5/7] host:container port (Enter to skip)", "", pub, sizeof pub) < 0) return 1;
             if (!pub[0] || valid_publish(pub)) break;
-            printf("  -> dung dang 8080:80 hoac 8080:80/udp\n");
+            printf("  -> use 8080:80 or 8080:80/udp\n");
         }
     }
 
@@ -267,29 +267,29 @@ int do_wizard(int argc, char **argv) {
 
     char cmd[WIZ_LINE] = "";
     printf("\n[7/7] Lenh\n");
-    if (ask("Lenh (Enter = mac dinh image; vd: nginx -g 'daemon off;')", "", cmd, sizeof cmd) < 0) return 1;
-    int detach = ask_yesno("Chay nen?", 1);
+    if (ask("Command (Enter = the image default; e.g. nginx -g 'daemon off;')", "", cmd, sizeof cmd) < 0) return 1;
+    int detach = ask_yesno("Run detached?", 1);
     if (detach < 0) return 1;
 
-    printf("\n--- Tom tat ---\n");
+    printf("\n--- Summary ---\n");
     printf("  Image      : %s\n", image);
-    printf("  Ten        : %s\n", name);
+    printf("  Name       : %s\n", name);
     printf("  RAM / CPU  : %ldM / %d%%\n", ram / (1024L * 1024L), cpu);
-    printf("  Mang       : %s%s%s\n", net, pub[0] ? ", port " : "", pub);
-    printf("  Volume     : %s\n", mnt[0] ? mnt : "(khong)");
-    printf("  Lenh       : %s\n", cmd[0] ? cmd : "(mac dinh image)");
-    printf("  Che do     : %s\n", detach ? "nen" : "foreground");
+    printf("  Network    : %s%s%s\n", net, pub[0] ? ", port " : "", pub);
+    printf("  Volumes    : %s\n", mnt[0] ? mnt : "(none)");
+    printf("  Command    : %s\n", cmd[0] ? cmd : "(image default)");
+    printf("  Mode       : %s\n", detach ? "detached" : "foreground");
     if (detach && !cmd[0])
-        printf("  Luu y      : image phai co CMD chay dai, neu khong container se thoat ngay.\n");
+        printf("  Note       : the image needs a long-running CMD, otherwise it exits at once.\n");
 
-    printf("\nLenh tuong duong:\n  minicontainer run%s --name %s --image=%s --ram=%ld --cpu=%d --net=%s",
+    printf("\nEquivalent command:\n  minicontainer run%s --name %s --image=%s --ram=%ld --cpu=%d --net=%s",
            detach ? " -d" : "", name, image, ram, cpu, net);
     if (pub[0]) printf(" -p %s", pub);
     if (mnt[0]) printf(" --mount %s", mnt);
     printf("\n");
     if (cmd[0]) printf("    /bin/sh -c \"%s\"\n", cmd);
 
-    if (!ask_yesno("\nChay ngay?", 1)) { printf("Da huy.\n"); return 0; }
+    if (!ask_yesno("\nRun it now?", 1)) { printf("Cancelled.\n"); return 0; }
 
     char *cmdv[4] = {0};
     int ncmd = 0;
@@ -309,7 +309,7 @@ int do_wizard(int argc, char **argv) {
     c.mounts = nmnt ? mntv : NULL; c.nmounts = nmnt; c.restart = "no";
 
     char **av = calloc(64, sizeof *av);
-    if (!av) { fprintf(stderr, "minicontainer: het bo nho\n"); return 1; }
+    if (!av) { fprintf(stderr, "minicontainer: out of memory\n"); return 1; }
     int ac = 0;
     av[ac++] = argv[0]; av[ac++] = "run";
     if (detach) av[ac++] = "-d";

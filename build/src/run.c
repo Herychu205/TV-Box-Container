@@ -245,7 +245,7 @@ int do_run(struct cfg *c) {
             }
             imgnorm[o] = 0;
             if (!changed || img_rootfs(imgnorm, imgroot, sizeof imgroot) < 0) {
-                fprintf(stderr, "minicontainer: khong co image '%s' (dung: images)\n", c->image);
+                fprintf(stderr, "minicontainer: no image '%s' (see: images)\n", c->image);
                 return EXIT_SETUP_ERROR;
             }
             c->image = imgnorm;
@@ -255,14 +255,14 @@ int do_run(struct cfg *c) {
             int n = 0;
             char **av = img_argv(c->image, &n);
             if (!av || n == 0) {
-                fprintf(stderr, "minicontainer: image '%s' khong co CMD, hay truyen lenh\n", c->image);
+                fprintf(stderr, "minicontainer: image '%s' has no CMD; pass a command\n", c->image);
                 return EXIT_SETUP_ERROR;
             }
             c->cmd = av;
         }
     }
     if (!c->rootfs) {
-        fprintf(stderr, "minicontainer: can --rootfs hoac --image\n");
+        fprintf(stderr, "minicontainer: need --rootfs or --image\n");
         return EXIT_SETUP_ERROR;
     }
 
@@ -279,10 +279,10 @@ int do_run(struct cfg *c) {
         if (rootfs_elf_arch(c->rootfs, "/bin/sh", rarch, sizeof rarch) == 0 &&
             strcmp(rarch, MC_ARCH) != 0) {
             if (!c->emulate) {
-                fprintf(stderr, "minicontainer: rootfs la %s, may nay la %s\n", rarch, MC_ARCH);
-                fprintf(stderr, "  -> dung ban <app>-%s-rootfs.tar.gz, hoac: build --platform=linux-%s\n",
+                fprintf(stderr, "minicontainer: rootfs is %s, this machine is %s\n", rarch, MC_ARCH);
+                fprintf(stderr, "  -> use the <app>-%s-rootfs.tar.gz bundle, or: build --platform=linux-%s\n",
                         MC_ARCH, MC_ARCH);
-                fprintf(stderr, "  -> hoac chay voi --emulate (cham 4-20x)\n");
+                fprintf(stderr, "  -> or run with --emulate (4-20x slower)\n");
                 return EXIT_SETUP_ERROR;
             }
             const char *q = NULL;
@@ -301,9 +301,9 @@ int do_run(struct cfg *c) {
                 }
             }
             if (!found) {
-                fprintf(stderr, "minicontainer: --emulate: rootfs la %s, khong tim thay %s\n",
+                fprintf(stderr, "minicontainer: --emulate: rootfs is %s, cannot find %s\n",
                         rarch, q ? q : "qemu-user-static");
-                fprintf(stderr, "  -> apt install qemu-user-static (hoac dung image dung arch)\n");
+                fprintf(stderr, "  -> apt install qemu-user-static (or use an image of the right arch)\n");
                 return EXIT_SETUP_ERROR;
             }
             static char *eav[128];
@@ -321,10 +321,10 @@ int do_run(struct cfg *c) {
                 return EXIT_SETUP_ERROR;
             }
             if (c->seccomp_mode == 1 || c->seccomp_mode == SECCOMP_MODE_PROFILE) {
-                fprintf(stderr, "minicontainer: --emulate: ha seccomp xuong deny-list (qemu can nhieu syscall)\n");
+                fprintf(stderr, "minicontainer: --emulate: relaxing seccomp to a deny-list (qemu needs more syscalls)\n");
                 c->seccomp_mode = 0;
             }
-            fprintf(stderr, "minicontainer: --emulate: %s qua %s (cham 4-20x)\n", rarch, qpath);
+            fprintf(stderr, "minicontainer: --emulate: %s via %s (4-20x slower)\n", rarch, qpath);
         }
     }
 
@@ -379,7 +379,7 @@ int do_run(struct cfg *c) {
         close(readyfd[0]);
     }
 
-    userns_map(child);
+    userns_map(child, c);
     cgroup_attach(cgdir, child);
 
     /* --net=bridge: create veth, move into child netns, then "go" so child

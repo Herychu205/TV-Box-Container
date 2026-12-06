@@ -58,13 +58,13 @@ int do_service_create(int argc, char **argv) {
 int do_service_gc(void) {
 	const char *svc =
 		"[Unit]\n"
-		"Description=minicontainer gc (don state/cgroup mo coi)\n\n"
+		"Description=minicontainer gc (clean orphan state/cgroups)\n\n"
 		"[Service]\n"
 		"Type=oneshot\n"
 		"ExecStart=/usr/local/bin/minicontainer gc\n";
 	const char *timer =
 		"[Unit]\n"
-		"Description=Chay minicontainer gc dinh ky\n\n"
+		"Description=Run the minicontainer gc on a schedule\n\n"
 		"[Timer]\n"
 		"OnBootSec=2min\n"
 		"OnUnitActiveSec=5min\n"

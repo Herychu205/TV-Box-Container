@@ -107,7 +107,7 @@ int child_fn(void *arg) {
     return 1;
 }
 
-void userns_map(pid_t child) {
+void userns_map(pid_t child, const struct cfg *c) {
     char p[BUF_SIZE_SMALL], v[BUF_SIZE_SMALL];
     snprintf(p, sizeof p, "/proc/%d/setgroups", child);
     write_file(p, "deny");
@@ -115,5 +115,11 @@ void userns_map(pid_t child) {
     snprintf(v, sizeof v, UID_MAP_GID);
     write_file(p, v);
     snprintf(p, sizeof p, "/proc/%d/gid_map", child);
+    /* --device keeps the userns at one gid. Mapping container gid 0 to the
+     * device's host group lets a 0660 root:input node work without chmod. */
+    if (c->device_gid_set)
+        snprintf(v, sizeof v, "0 %u 1", (unsigned)c->device_gid);
+    else
+        snprintf(v, sizeof v, UID_MAP_GID);
     write_file(p, v);
 }

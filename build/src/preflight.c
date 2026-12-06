@@ -45,7 +45,7 @@ static int xattr_ok(const char *dir) {
 
 static void human(const struct item *it, int n) {
     for (int i = 0; i < n; i++) {
-        const char *st = it[i].ok ? "ok" : (it[i].required ? "THIEU" : "canh bao");
+        const char *st = it[i].ok ? "ok" : (it[i].required ? "MISSING" : "warning");
         printf("%-12s %-28s %s\n", it[i].name, it[i].detail, st);
     }
 }
@@ -85,7 +85,7 @@ int do_check(int json) {
         b[strcspn(b, "\n")] = '\0';
         snprintf(it[n].detail, BUF_SIZE_MEDIUM, "%s", b[0] ? b : "yes");
     } else {
-        snprintf(it[n].detail, BUF_SIZE_MEDIUM, "khong co (can cgroup v2)");
+        snprintf(it[n].detail, BUF_SIZE_MEDIUM, "missing (needs cgroup v2)");
     }
     n++;
 
@@ -101,18 +101,18 @@ int do_check(int json) {
      * nen thieu overlay la canh bao, khong phai ly do chan chay. */
     int ovl = file_has("/proc/filesystems", "overlay");
     it[n] = (struct item){ .name = "overlayfs", .ok = ovl, .required = 0 };
-    snprintf(it[n++].detail, BUF_SIZE_MEDIUM, "%s", ovl ? "yes" : "khong co (khong dung)");
+    snprintf(it[n++].detail, BUF_SIZE_MEDIUM, "%s", ovl ? "yes" : "missing (not used)");
 
     /* xattr tren thu muc du lieu */
     const char *xdir = access("/var/lib", W_OK) == 0 ? "/var/lib" : "/tmp";
     int xa = xattr_ok(xdir);
     it[n] = (struct item){ .name = "xattr", .ok = xa, .required = 1 };
-    snprintf(it[n++].detail, BUF_SIZE_MEDIUM, "%s tren %s", xa ? "yes" : "no", xdir);
+    snprintf(it[n++].detail, BUF_SIZE_MEDIUM, "%s on %s", xa ? "yes" : "no", xdir);
 
     /* root — chroot + cgroup deu can */
     int root = geteuid() == 0;
     it[n] = (struct item){ .name = "root", .ok = root, .required = 1 };
-    snprintf(it[n++].detail, BUF_SIZE_MEDIUM, "%s", root ? "yes" : "no (chay bang sudo)");
+    snprintf(it[n++].detail, BUF_SIZE_MEDIUM, "%s", root ? "yes" : "no (run with sudo)");
 
     /* iptables — chi can cho --net=bridge */
     int ipt = access("/usr/sbin/iptables", X_OK) == 0 ||
@@ -124,7 +124,7 @@ int do_check(int json) {
     /* curl — chi can cho `pull <image>` tu registry (P2) */
     int curl = access("/usr/bin/curl", X_OK) == 0 || access("/usr/local/bin/curl", X_OK) == 0;
     it[n] = (struct item){ .name = "curl", .ok = curl, .required = 0 };
-    snprintf(it[n++].detail, BUF_SIZE_MEDIUM, "%s", curl ? "yes" : "no (can cho pull registry)");
+    snprintf(it[n++].detail, BUF_SIZE_MEDIUM, "%s", curl ? "yes" : "no (needed for registry pull)");
 
     /* RAM >= 256 MB */
     long mem_kb = -1;
@@ -144,21 +144,21 @@ int do_check(int json) {
     unsigned long long freeb = 0;
     if (statvfs(dpath, &vfs) == 0) freeb = (unsigned long long)vfs.f_bavail * vfs.f_frsize;
     it[n] = (struct item){ .name = "disk free", .ok = freeb >= 200ULL * 1024 * 1024, .required = 0 };
-    snprintf(it[n++].detail, BUF_SIZE_MEDIUM, "%llu MB tren %s", freeb / (1024 * 1024), dpath);
+    snprintf(it[n++].detail, BUF_SIZE_MEDIUM, "%llu MB on %s", freeb / (1024 * 1024), dpath);
 
     if (json) {
         json_out(it, n);
     } else {
-        printf("minicontainer %s — kiem tra moi truong\n\n", MC_VERSION);
+        printf("minicontainer %s - environment check\n\n", MC_VERSION);
         human(it, n);
         printf("\n");
         int bad = 0;
         for (int i = 0; i < n; i++)
             if (it[i].required && !it[i].ok) {
-                printf("=> THIEU: %s\n", it[i].name);
+                printf("=> MISSING: %s\n", it[i].name);
                 bad = 1;
             }
-        if (!bad) printf("=> san sang chay container (arch %s)\n", MC_ARCH);
+        if (!bad) printf(" => ready to run containers (arch %s)\n", MC_ARCH);
     }
 
     for (int i = 0; i < n; i++)

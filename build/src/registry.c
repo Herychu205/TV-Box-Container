@@ -162,12 +162,12 @@ static int token_for(const struct ref *r, const char *dir, char *tok, size_t tn)
 
     char hdr[BUF_SIZE_XLARGE] = "";
     if (read_small(hdrf, hdr, sizeof hdr) != 0 || !hdr[0]) {
-        fprintf(stderr, "minicontainer: pull: khong doc duoc WWW-Authenticate\n");
+        fprintf(stderr, "minicontainer: pull: cannot parse WWW-Authenticate\n");
         return -1;
     }
     char realm[PATH_MAX] = "", service[BUF_SIZE_MEDIUM] = "", scope[BUF_SIZE_LARGE] = "";
     if (hdr_param(hdr, "realm", realm, sizeof realm) < 0) {
-        fprintf(stderr, "minicontainer: pull: registry khong cho biet realm\n");
+        fprintf(stderr, "minicontainer: pull: the registry did not provide a realm\n");
         return -1;
     }
     hdr_param(hdr, "service", service, sizeof service);
@@ -178,13 +178,13 @@ static int token_for(const struct ref *r, const char *dir, char *tok, size_t tn)
     fmt_path(turl, sizeof turl, "%s%cservice=%s&scope=%s",
              realm, strchr(realm, '?') ? '&' : '?', service, scope);
     if (http_get(turl, bodyf, NULL, hdrf, NULL, 0, &code) < 0 || code != 200) {
-        fprintf(stderr, "minicontainer: pull: lay token that bai (HTTP %ld)\n", code);
+        fprintf(stderr, "minicontainer: pull: token request failed (HTTP %ld)\n", code);
         return -1;
     }
 
     char *js; jsmntok_t *t; int nt;
     if (json_parse_file(bodyf, &js, &t, &nt) < 0) {
-        fprintf(stderr, "minicontainer: pull: token khong phai JSON\n");
+        fprintf(stderr, "minicontainer: pull: token is not JSON\n");
         return -1;
     }
     int k = json_obj_get(js, t, 0, "token");
@@ -202,16 +202,28 @@ static int token_for(const struct ref *r, const char *dir, char *tok, size_t tn)
 
 /* ---- manifests -------------------------------------------------------- */
 
+/* Map a Go/OCI arch name and our own uname-style name onto the OCI name, so
+ * --platform=linux/aarch64 works as well as --platform=linux/arm64 (both are
+ * accepted by docker). "linux/arm64/v8" also resolves to arm64. */
+static const char *oci_arch_name(const char *a, char *buf, size_t n) {
+    size_t len = strcspn(a, "/");
+    if (len >= n) len = n - 1;
+    memcpy(buf, a, len);
+    buf[len] = 0;
+    if (!strcmp(buf, "aarch64") || !strcmp(buf, "arm64")) return "arm64";
+    if (!strcmp(buf, "x86_64") || !strcmp(buf, "amd64") || !strcmp(buf, "x86-64")) return "amd64";
+    if (!strcmp(buf, "armv7l") || !strcmp(buf, "armv7") || !strcmp(buf, "armhf")) return "arm";
+    if (!strcmp(buf, "i386") || !strcmp(buf, "i686") || !strcmp(buf, "x86")) return "386";
+    return buf;
+}
+
 static const char *want_arch(const char *platform) {
+    static __thread char buf[BUF_SIZE_SMALL];
     if (platform && *platform) {
         const char *s = strchr(platform, '/');
-        return s ? s + 1 : platform;
+        return oci_arch_name(s ? s + 1 : platform, buf, sizeof buf);
     }
-    if (strcmp(MC_ARCH, "aarch64") == 0) return "arm64";
-    if (strcmp(MC_ARCH, "x86_64") == 0) return "amd64";
-    if (strcmp(MC_ARCH, "armv7l") == 0) return "arm";
-    if (strcmp(MC_ARCH, "i386") == 0) return "386";
-    return MC_ARCH;
+    return oci_arch_name(MC_ARCH, buf, sizeof buf);
 }
 
 static const char *manifest_accept(void) {
@@ -234,7 +246,7 @@ static int get_manifest(const struct ref *r, const char *tok, const char *refstr
     }
     char *js; jsmntok_t *t; int nt;
     if (json_parse_file(out, &js, &t, &nt) < 0) {
-        fprintf(stderr, "minicontainer: pull: manifest khong phai JSON\n");
+        fprintf(stderr, "minicontainer: pull: manifest is not JSON\n");
         return -1;
     }
     mt[0] = '\0';
@@ -287,7 +299,7 @@ static int get_blob(const struct ref *r, const char *tok, const char *digest,
                     const char *dir, const char *blobdir) {
     const char *hex = strncmp(digest, "sha256:", 7) == 0 ? digest + 7 : digest;
     if (strlen(hex) != 64) {
-        fprintf(stderr, "minicontainer: pull: digest khong hop le: %s\n", digest);
+        fprintf(stderr, "minicontainer: pull: invalid digest: %s\n", digest);
         return -1;
     }
     char dst[PATH_MAX], url[PATH_MAX * 2], hdrf[PATH_MAX];
@@ -296,7 +308,7 @@ static int get_blob(const struct ref *r, const char *tok, const char *digest,
 
     char got[65];
     if (file_has(dst) && sha256_of(dst, got) == 0 && strcmp(got, hex) == 0) {
-        printf("  blob %.12s.. [da co]\n", hex);
+        printf("  blob %.12s.. [cached]\n", hex);
         return 0;
     }
 
@@ -306,7 +318,7 @@ static int get_blob(const struct ref *r, const char *tok, const char *digest,
         /* Server may not do ranges; retry from scratch once. */
         unlink(dst);
         if (http_get(url, dst, tok, hdrf, NULL, 0, &code) < 0 || code != 200) {
-            fprintf(stderr, "minicontainer: pull: tai blob %.12s.. that bai (HTTP %ld)\n", hex, code);
+            fprintf(stderr, "minicontainer: pull: blob %.12s.. download failed (HTTP %ld)\n", hex, code);
             unlink(dst);
             return -1;
         }
@@ -324,7 +336,7 @@ static int get_blob(const struct ref *r, const char *tok, const char *digest,
         return -1;
     }
     if (sha256_of(dst, got) < 0 || strcmp(got, hex) != 0) {
-        fprintf(stderr, "minicontainer: pull: sha256 sai cho blob %.12s..\n  expected: %s\n  actual  : %s\n",
+        fprintf(stderr, "minicontainer: pull: sha256 mismatch for blob %.12s..\n  expected: %s\n  actual  : %s\n",
                 hex, hex, got);
         unlink(dst);
         return -1;
@@ -341,11 +353,11 @@ static int get_blob(const struct ref *r, const char *tok, const char *digest,
 int do_pull_registry(const char *refstr, const char *platform) {
     struct ref r;
     if (parse_ref(refstr, &r) < 0) {
-        fprintf(stderr, "minicontainer: pull: ten image khong hop le: %s\n", refstr);
+        fprintf(stderr, "minicontainer: pull: invalid image name: %s\n", refstr);
         return 1;
     }
     if (!file_has("/usr/bin/curl")) {
-        fprintf(stderr, "minicontainer: pull: can /usr/bin/curl de tai tu registry"
+        fprintf(stderr, "minicontainer: pull: needs /usr/bin/curl to download from the registry"
                         " (apt install curl)\n");
         return 1;
     }
@@ -356,18 +368,18 @@ int do_pull_registry(const char *refstr, const char *platform) {
     char base[PATH_MAX], dir[PATH_MAX], lockp[PATH_MAX];
     fmt_path(base, sizeof base, "%s", img_base());
     if (mkdir(base, 0755) < 0 && errno != EEXIST) {
-        fprintf(stderr, "minicontainer: pull: khong tao duoc %s: %s\n", base, strerror(errno));
+        fprintf(stderr, "minicontainer: pull: cannot create %s: %s\n", base, strerror(errno));
         return 1;
     }
     fmt_path(dir, sizeof dir, "%s/.pull", base);
     if (mkdir(dir, 0755) < 0 && errno != EEXIST) {
-        fprintf(stderr, "minicontainer: pull: khong tao duoc %s: %s\n", dir, strerror(errno));
+        fprintf(stderr, "minicontainer: pull: cannot create %s: %s\n", dir, strerror(errno));
         return 1;
     }
     fmt_path(lockp, sizeof lockp, "%s/lock", dir);
     int lfd = open(lockp, O_CREAT | O_RDWR | O_CLOEXEC, 0600);
     if (lfd < 0 || flock(lfd, LOCK_EX | LOCK_NB) < 0) {
-        fprintf(stderr, "minicontainer: pull: mot tien trinh pull khac dang chay (%s)\n", dir);
+        fprintf(stderr, "minicontainer: pull: another pull is already running (%s)\n", dir);
         if (lfd >= 0) close(lfd);
         return 1;
     }
@@ -376,7 +388,7 @@ int do_pull_registry(const char *refstr, const char *platform) {
     fmt_path(blobdir, sizeof blobdir, "%s/blobs/sha256", dir);
     char *const mkd[] = { "/usr/bin/mkdir", "-p", blobdir, NULL };
     if (run_wait(mkd) != 0) {
-        fprintf(stderr, "minicontainer: pull: khong tao duoc %s\n", blobdir);
+        fprintf(stderr, "minicontainer: pull: cannot create %s\n", blobdir);
         close(lfd);
         return 1;
     }
@@ -396,10 +408,10 @@ int do_pull_registry(const char *refstr, const char *platform) {
     if (is_index(mpath)) {
         char pick[80] = "";
         if (pick_platform(mpath, platform, pick, sizeof pick) < 0) {
-            fprintf(stderr, "minicontainer: pull: image khong co bien the cho %s\n", want_arch(platform));
+            fprintf(stderr, "minicontainer: pull: the image has no variant for %s\n", want_arch(platform));
             goto out;
         }
-        printf("pull: chon %s -> %.19s..\n", want_arch(platform), pick + (strncmp(pick, "sha256:", 7) == 0 ? 7 : 0));
+        printf("pull: selected %s -> %.19s..\n", want_arch(platform), pick + (strncmp(pick, "sha256:", 7) == 0 ? 7 : 0));
         fmt_path(m2, sizeof m2, "%s/manifest.arch.json", dir);
         if (get_manifest(&r, tok, pick, dir, m2, mt, sizeof mt) < 0) goto out;
         fmt_path(mpath, sizeof mpath, "%s", m2);
@@ -408,7 +420,7 @@ int do_pull_registry(const char *refstr, const char *platform) {
     /* Image manifest: config digest + layer digests. */
     char *js; jsmntok_t *t; int nt;
     if (json_parse_file(mpath, &js, &t, &nt) < 0) {
-        fprintf(stderr, "minicontainer: pull: manifest hong\n");
+        fprintf(stderr, "minicontainer: pull: broken manifest\n");
         goto out;
     }
     char cfg[80] = "";
@@ -427,7 +439,7 @@ int do_pull_registry(const char *refstr, const char *platform) {
     }
     json_free(js, t);
     if (!cfg[0] || nl == 0) {
-        fprintf(stderr, "minicontainer: pull: manifest thieu config/layer\n");
+        fprintf(stderr, "minicontainer: pull: manifest is missing config/layer\n");
         goto out;
     }
 
@@ -456,7 +468,7 @@ out:
         char *const rmv[] = { "/usr/bin/rm", "-rf", dir, NULL };
         run_wait(rmv);
     } else {
-        fprintf(stderr, "minicontainer: pull: giu %s de lan sau tai tiep\n", dir);
+        fprintf(stderr, "minicontainer: pull: keeping %s so the next attempt can resume\n", dir);
     }
     close(lfd);
     return rc;

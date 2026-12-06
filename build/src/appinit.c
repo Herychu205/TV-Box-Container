@@ -67,12 +67,12 @@ int do_init(int argc, char **argv) {
         "minicontainer run --image=myapp-1 python /app/app.py\n"
         "minicontainer export myapp-1 -o myapp.tar.gz\n"
         "```\n"
-        "Build tren may nao thi pip se chon wheel cua may do.\n");
+        "pip picks the wheel of whatever machine runs the build.\n");
 
-    printf("init: %s duoc tao (Dockerfile + app.py + README.md)\n", dir);
+    printf("init: created %s (Dockerfile + app.py + README.md)\n", dir);
     printf("  base  : %s\n", base);
     if (pkgs[0]) printf("  pip   : %s\n", pkgs);
-    printf("  tiep  : minicontainer pull %s && cd %s && minicontainer build -t myapp:1 .\n", base, dir);
+    printf("  next  : minicontainer pull %s && cd %s && minicontainer build -t myapp:1 .\n", base, dir);
     (void)n;
     return 0;
 }

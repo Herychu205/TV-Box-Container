@@ -6,6 +6,7 @@
 
 static const struct option run_options[] = {
 	{"ram", required_argument, NULL, 'r'},
+	{"memory", required_argument, NULL, 'r'},   /* docker spelling; -m is accepted too */
 	{"cpu", required_argument, NULL, 'c'},
 	{"pids", required_argument, NULL, 'q'},
 	{"io", required_argument, NULL, 'i'},
@@ -35,6 +36,7 @@ static const struct option run_options[] = {
 	{"cpu-shares", required_argument, NULL, 1006},
 	{"ulimit", required_argument, NULL, 1007},
 	{"volume", required_argument, NULL, 1008},
+	{"device", required_argument, NULL, 1009},
 	{"help", no_argument, NULL, 1},
 	{NULL, 0, NULL, 0}
 };
@@ -77,10 +79,78 @@ static void add_volume(struct cfg *cf, const char *v) {
 		fprintf(stderr, "minicontainer: -v: spec too long\n");
 		exit(1);
 	}
-	cf->mounts = realloc(cf->mounts, (cf->nmounts + 2) * sizeof *cf->mounts);
-	cf->mounts[cf->nmounts++] = strdup(spec);
+	char **m = realloc(cf->mounts, (cf->nmounts + 2) * sizeof *cf->mounts);
+	if (!m) { fprintf(stderr, "minicontainer: mount list: out of memory\n"); exit(1); }
+	cf->mounts = m;
+	char *copy = strdup(spec);
+	if (!copy) { fprintf(stderr, "minicontainer: mount list: out of memory\n"); exit(1); }
+	cf->mounts[cf->nmounts++] = copy;
 	cf->mounts[cf->nmounts] = NULL;
 	(void)src;
+}
+
+/* --device=SRC[:DST[:PERMS]] is Docker spelling for a device bind. Keep it
+ * explicit: unlike -v, this also asks userns_map() to map the node's host gid
+ * to container gid 0, so a 0660 root:input node is usable without chmod. */
+static void add_device(struct cfg *cf, const char *v) {
+	char src[PATH_MAX], dst[PATH_MAX], perms[BUF_SIZE_SMALL] = "rwm";
+	const char *first = strchr(v, ':');
+	if (!first) {
+		if (strlen(v) >= sizeof src) { fprintf(stderr, "minicontainer: --device: path too long\n"); exit(1); }
+		snprintf(src, sizeof src, "%s", v);
+		snprintf(dst, sizeof dst, "%s", v);
+	} else {
+		size_t sl = (size_t)(first - v);
+		if (sl == 0 || sl >= sizeof src) {
+			fprintf(stderr, "minicontainer: --device: bad source path\n"); exit(1);
+		}
+		memcpy(src, v, sl); src[sl] = 0;
+		const char *d = first + 1;
+		const char *second = strchr(d, ':');
+		size_t dl = second ? (size_t)(second - d) : strlen(d);
+		if (dl == 0 || dl >= sizeof dst) {
+			fprintf(stderr, "minicontainer: --device: bad destination path\n"); exit(1);
+		}
+		memcpy(dst, d, dl); dst[dl] = 0;
+		if (second) {
+			if (strlen(second + 1) >= sizeof perms || !second[1]) {
+				fprintf(stderr, "minicontainer: --device: bad permissions\n"); exit(1);
+			}
+			snprintf(perms, sizeof perms, "%s", second + 1);
+		}
+	}
+	if (src[0] != '/' || dst[0] != '/') {
+		fprintf(stderr, "minicontainer: --device needs absolute SRC and DST paths\n");
+		exit(1);
+	}
+	for (const char *p = perms; *p; p++)
+		if (*p != 'r' && *p != 'w' && *p != 'm') {
+			fprintf(stderr, "minicontainer: --device permissions must be a mix of rwm\n");
+			exit(1);
+		}
+	struct stat st;
+	if (stat(src, &st) < 0) {
+		fprintf(stderr, "minicontainer: --device source %s: %s\n", src, strerror(errno));
+		exit(1);
+	}
+	if (!S_ISCHR(st.st_mode) && !S_ISBLK(st.st_mode)) {
+		fprintf(stderr, "minicontainer: --device source '%s' is not a char/block device\n", src);
+		exit(1);
+	}
+	char spec[PATH_MAX * 3];
+	int ro = strchr(perms, 'r') && !strchr(perms, 'w');
+	if (snprintf(spec, sizeof spec, "bind:%s:%s:device%s", src, dst, ro ? ",ro" : "")
+	    >= (int)sizeof spec) {
+		fprintf(stderr, "minicontainer: --device: spec too long\n");
+		exit(1);
+	}
+	char **m = realloc(cf->mounts, (cf->nmounts + 2) * sizeof *cf->mounts);
+	if (!m) { fprintf(stderr, "minicontainer: mount list: out of memory\n"); exit(1); }
+	cf->mounts = m;
+	char *copy = strdup(spec);
+	if (!copy) { fprintf(stderr, "minicontainer: mount list: out of memory\n"); exit(1); }
+	cf->mounts[cf->nmounts++] = copy;
+	cf->mounts[cf->nmounts] = NULL;
 }
 
 /* Numeric value must be valid: reject "--ram=abc" silently ignored (-1 = unset). */
@@ -107,9 +177,10 @@ void parse_args(int argc, char **argv, struct cfg *cf) {
 	/* Reset getopt */
 	optind = 1;
 
-	while ((opt = getopt_long(argc, argv, "+r:c:i:k:n:dDRs:h:o:I:N:H:P:p:e:w:u:M:v:", run_options, &option_index)) != -1) {
+	while ((opt = getopt_long(argc, argv, "+r:m:c:i:k:n:dDRs:h:o:I:N:H:P:p:e:w:u:M:v:", run_options, &option_index)) != -1) {
 		switch (opt) {
-			case 'r': cf->ram = need_bytes("--ram", optarg); break;
+			case 'r':
+			case 'm': cf->ram = need_bytes("--ram", optarg); break;
 			case 'c': cf->cpu = (int)need_bytes("--cpu", optarg); break;
 			case 'q': cf->pids = need_bytes("--pids", optarg); break;
 			case 'i': cf->io = need_bytes("--io", optarg); break;
@@ -161,6 +232,9 @@ void parse_args(int argc, char **argv, struct cfg *cf) {
 			case 1008:
 				add_volume(cf, optarg);
 				break;
+			case 1009:
+				add_device(cf, optarg);
+				break;
 			case 1001: cf->rm_after = 1; break;
 			case 1002: cf->init_enabled = 1; break;
 			case 1003: cf->emulate = 1; break;
@@ -199,6 +273,19 @@ void parse_args(int argc, char **argv, struct cfg *cf) {
 		}
 	}
 
+	/* -p/--publish is DNAT + MASQUERADE on mcbr0: the host port is forwarded to a
+	 * container address that only exists inside the bridge netns. On the host
+	 * netns there is nothing to forward to, so accepting -p there would look
+	 * like it worked while publishing nothing (found by TEST_10_SUBAGENT 01). */
+	if (cf->npublish > 0 && (!cf->net || strcmp(cf->net, "bridge") != 0)) {
+		fprintf(stderr,
+		        "minicontainer: -p/--publish needs --net=bridge (got --net=%s):\n"
+		        "  the host port is DNAT'ed to the container address, which does not exist\n"
+		        "  in the host netns. Use --net=bridge, or drop -p and reach the port directly.\n",
+		        cf->net ? cf->net : "host");
+		exit(1);
+	}
+
 	/* Remaining arguments are the command */
 	if (optind < argc) {
 		cf->cmd = &argv[optind];
@@ -208,37 +295,55 @@ void parse_args(int argc, char **argv, struct cfg *cf) {
 void print_run_help(const char *prog) {
     fprintf(stderr,
         "Usage: %s run [options] [command...]\n\n"
-        "Vi du:\n"
+        "Examples:\n"
         "  %s run --image=alpine-3.19 --ram=64M /bin/sh\n"
         "  %s run -d --name web --image=nginx-alpine --net=bridge -p 8080:80 nginx -g 'daemon off;'\n"
-        "  %s wizard    # tra loi vai cau hoi\n\n"
-        "Tuy chon: --image=NAME --name=ID --ram=64M --cpu=50\n"
+        "  %s wizard    # answer a few questions instead of flags\n\n"
+        "Options: --image=NAME --name=ID --ram=64M --cpu=50\n"
         "  --net=host|isolated|bridge  -p HOST:CTR[/udp]  -v HOST:CTR[:ro]\n"
-        "  --env K=V  -d  --restart=no|on-failure|always  --read-only\n"
+        "  --device=SRC[:DST[:rwm]]  --env K=V  -d  --restart=no|on-failure|always  --read-only\n"
         "  --seccomp=default|strict|off|FILE  --emulate\n",
         prog, prog, prog, prog);
 }
 
 void print_usage(const char *prog) {
-	fprintf(stderr, "Usage: %s run [--ram=30M] [--cpu=20] [--pids=64] [--io=1M] [--disk=100M] [--detach|-d] [--name=ID]\n"
-		"                  [--net=host|isolated|bridge] [--rootfs=DIR | --image=NAME] [--hostname=NAME] [--health-cmd CMD]\n"
-		"                  [--env K=V]... [-w DIR] [--user UID[:GID]] [--mount type:src:dst[:opts]]... [-v HOST:CTR[:ro]]...\n"
-		"                  [--memory-high=20M] [--cpu-weight=N] [--ulimit name=soft[:hard]]...\n"
-		"                  [--init] [--emulate] [--rm] [--restart=no|on-failure|always]\n"
-		"                  [--read-only] [--seccomp=default|strict|off|PROFILE.json] [--publish HOST:CONTAINER[/udp] | -p HOST:CONTAINER[/udp]]\n"
-		"       %s ps [--json] | stats <id> [--json] | stop <id> [--timeout N] | rm [-f] <id> | exec <id> <cmd> [args...] |\n"
-		"       %s inspect <id> [--json] | start <id> | restart <id> | cp <id>:<path> <path> | cp <path> <id>:<path> |\n"
-		"       %s logs [-f] [--tail=N] <id> | gc [--dry-run] |\n"
-		"       %s oci-run <bundle> | service create <name> <cmd> [args...] |\n"
-		"       %s pull <profile> [--url=BASE] [--dest=DIR] [--sha256=SUM] [--require-signature] [--sig=PUBKEY] |\n"
-		"       %s pull <image>[:tag] [--platform=linux/arm64] | pull --offline=<oci-layout-dir> |\n"
-		"       %s sdk init <dir> [--profile=P] [--ram=32M] | sdk pack <dir> [-o OUT] [--force] |\n"
-		"       %s check [--json] |\n"
-		"       %s load <file.tar> [--tag=NAME] | images [--json] | rmi <name> | save <name> -o <file.tar> |\n"
-		"       %s build -t NAME[:TAG] [-f Dockerfile] [--no-cache] [--platform=linux/arm64] CONTEXT |\n"
-		"       %s init <dir> [--pip=PKG]... [--base=IMAGE] |\n"
-		"       %s export [--arch=ARCH] [--base=REF] <image>... -o <bundle.tar.gz> |\n"
-		"       %s import <bundle> [--verify=PUBKEY] |\n"
-		"       %s wizard | help [command]\n"
-		"       --version\n", prog, prog, prog, prog, prog, prog, prog, prog, prog, prog, prog, prog, prog, prog, prog);
+	fprintf(stderr,
+		"Usage: %s [command] [options]        (no arguments on a TTY opens the menu)\n"
+		"\n"
+		"  Getting started\n"
+		"    %s                        interactive menu: containers/create/run/images/settings/doctor/ship/update\n"
+		"    %s setup [-y]             check the machine, write settings, pull a first image\n"
+		"    %s run --image=alpine-3.19 /bin/sh        run one container\n"
+		"    %s help run | help menu | help docker     per-topic help\n"
+		"\n"
+		"  Containers\n"
+		"    run [--ram=30M|-m 30M] [--cpu=20] [--pids=64] [--io=1M] [--disk=100M] [-d] [--name=ID]\n"
+		"        [--net=host|isolated|bridge] [--rootfs=DIR | --image=NAME] [--hostname=NAME]\n"
+		"        [--env K=V]... [-w DIR] [--user UID[:GID]] [--device=SRC[:DST[:rwm]]]...\n"
+		"        [--mount type:src:dst[:opts]]... [-v HOST:CTR[:ro]]... [--memory-high=20M]\n"
+		"        [--cpu-weight=N] [--ulimit name=soft[:hard]]... [--init] [--emulate] [--rm]\n"
+		"        [--restart=no|on-failure|always] [--read-only] [--seccomp=default|strict|off|FILE]\n"
+		"        [--publish HOST:CONTAINER[/udp]|-p ...] [--health-cmd CMD] CMD [ARGS...]\n"
+		"    ps [--json] | stats <id> [--json] | inspect <id> [--json] | logs [-f] [--tail=N] <id>\n"
+		"    stop [--timeout N] <id>... | rm [-f] <id>... | start <id>... | restart <id>... | exec <id> <cmd>...\n"
+		"    cp <id>:<path> <path> | cp <path> <id>:<path> | oci-run <bundle> | gc [--dry-run] [--all]\n"
+		"    %s docker run [Docker flags] IMAGE [cmd...]    facade over run (not Docker)\n"
+		"    %s wizard                                   step-by-step questions, no flags to memorise\n"
+		"\n"
+		"  Images\n"
+		"    pull <image>[:tag] [--platform=linux/arm64] | pull --offline=<oci-layout>\n"
+		"    pull <profile> [--url=BASE] [--dest=DIR] [--sha256=SUM] [--sig=PUBKEY]\n"
+		"    images [--json] | load <file.tar> [--tag=NAME] | save <name> -o <file.tar> | rmi <name>\n"
+		"    build -t NAME[:TAG] [-f Dockerfile] [--no-cache] [--platform=linux/arm64] CONTEXT\n"
+		"    init <dir> [--pip=PKG]... [--base=IMAGE] | export [--arch=ARCH] <image> -o <bundle>\n"
+		"    import <bundle> [--verify=PUBKEY]\n"
+		"\n"
+		"  Operations\n"
+		"    service create <name> <cmd>... | service gc        (systemd unit, no daemon)\n"
+		"    metrics [--stdout] [--dir=DIR] | watchdog [--pid=PID] [--timeout=30] [--device=...]\n"
+		"    check [--json] | sdk init <dir> | sdk pack <dir> [-o OUT] [--force]\n"
+		"    version [--json] | --version\n"
+		"\n"
+		"  Run '%s help <command>' for details. Common failures: see COMPAT.md.\n",
+		prog, prog, prog, prog, prog, prog, prog, prog);
 }

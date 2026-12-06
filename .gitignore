@@ -13,6 +13,11 @@ build/*.tar
 build/*.tar.gz
 build/*.tar.gz.sha256
 
+# Bundles produced by the integration suite runs (large binaries)
+TEST_10_SUBAGENT/results/*.tgz
+TEST_10_SUBAGENT/results/*.tar
+TEST_10_SUBAGENT/work/
+
 # Test/scratch output
 *.log
 *.tmp

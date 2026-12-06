@@ -128,7 +128,7 @@ int do_stats(const char *id, int json) {
     snprintf(dir, sizeof dir, STATE_BASE "/%s", id);
     snprintf(f, sizeof f, "%s/pid", dir);
     if (read_small(f, buf, sizeof buf) < 0) {
-        fprintf(stderr, "khong co container '%s'\n", id);
+        fprintf(stderr, "no such container '%s'\n", id);
         return 1;
     }
     int pid = atoi(buf);
@@ -457,7 +457,7 @@ int do_ps(int json) {
         if (json) {
             printf("[]\n");
         } else {
-            printf("khong co container nao\n");
+            printf("no containers\n");
         }
         return 0;
     }
@@ -512,7 +512,7 @@ int do_ps(int json) {
         if (first) printf("]\n");
         else printf("\n]\n");
     } else {
-        if (!n) printf("(trong)\n");
+        if (!n) printf("(empty)\n");
     }
     return 0;
 }
@@ -556,7 +556,7 @@ int do_stop(const char *id, int timeout) {
     snprintf(dir, sizeof dir, STATE_BASE "/%s", id);
     snprintf(f, sizeof f, "%s/cgdir", dir);
     if (read_small(f, cg, sizeof cg) < 0) {
-        fprintf(stderr, "khong co container '%s'\n", id);
+        fprintf(stderr, "no such container '%s'\n", id);
         return 1;
     }
     snprintf(f, sizeof f, "%s/pid", dir);
@@ -581,7 +581,7 @@ int do_stop(const char *id, int timeout) {
     }
 
     if (access(cg, F_OK) != 0) {
-        printf("%s: da dung\n", id);
+        printf("%s: stopped\n", id);
     } else {
         kill_pids_in_cgroup(cg, SIGTERM);
         int waited = 0;
@@ -628,7 +628,7 @@ int do_rm(const char *id, int force) {
     snprintf(dir, sizeof dir, STATE_BASE "/%s", id);
     snprintf(f, sizeof f, "%s/pid", dir);
     if (read_small(f, buf, sizeof buf) < 0) {
-        fprintf(stderr, "khong co container '%s'\n", id);
+        fprintf(stderr, "no such container '%s'\n", id);
         return 1;
     }
     int pid = atoi(buf);
@@ -647,7 +647,7 @@ int do_rm(const char *id, int force) {
      * Also check cgroup emptiness as a secondary signal. */
     if (alive) {
         if (!force) {
-            fprintf(stderr, "'%s' dang chay — stop truoc hoac rm -f\n", id);
+            fprintf(stderr, "'%s' is running - stop it first, or rm -f\n", id);
             return 1;
         }
         do_stop(id, 3);
@@ -748,7 +748,7 @@ static int gc_state(const char *name, int dry) {
     int cg_live = (cg[0] && access(cg, F_OK) == 0 && !cgroup_empty(cg));
     if (pid_running(pid) || cg_live) return 0;             /* still a live container */
 
-    printf("gc: %s (pid %d da chet)%s\n", name, pid, dry ? " [dry-run]" : "");
+    printf("gc: %s (pid %d is dead)%s\n", name, pid, dry ? " [dry-run]" : "");
     if (dry) return 1;
 
     if (cg[0] && state_cgdir_valid(cg) && access(cg, F_OK) == 0) {
@@ -818,7 +818,7 @@ static int gc_cgroups(int dry) {
             fclose(f);
         }
         if (live) continue;
-        printf("gc: cgroup mo coi %s%s\n", e->d_name, dry ? " [dry-run]" : "");
+        printf("gc: orphan cgroup %s%s\n", e->d_name, dry ? " [dry-run]" : "");
         if (!dry) {
             cgroup_kill(cg);
             for (int i = 0; i < 50 && !cgroup_empty(cg); i++) usleep(100000);
@@ -828,6 +828,62 @@ static int gc_cgroups(int dry) {
     }
     closedir(d);
     return n;
+}
+
+/* Recursive size of a path, so gc --all can report what it frees. */
+static unsigned long long du_path(const char *path) {
+    struct stat st;
+    if (lstat(path, &st) != 0) return 0;
+    if (!S_ISDIR(st.st_mode)) return (unsigned long long)st.st_size;
+    unsigned long long total = 0;
+    DIR *d = opendir(path);
+    if (!d) return 0;
+    struct dirent *e;
+    while ((e = readdir(d))) {
+        if (!strcmp(e->d_name, ".") || !strcmp(e->d_name, "..")) continue;
+        char sub[PATH_MAX];
+        if (fmt_path(sub, sizeof sub, "%s/%s", path, e->d_name) < 0) continue;
+        total += du_path(sub);
+    }
+    closedir(d);
+    return total;
+}
+
+/* build-cache holds a copy of every build context; it is pure cache and can grow
+ * to hundreds of MB on a box with 6 GB free, so `gc --all` clears it. */
+static int gc_build_cache(int dry, unsigned long long *bytes) {
+    char dir[PATH_MAX];
+    if (fmt_path(dir, sizeof dir, "%s/build-cache", img_base()) < 0) return 0;
+    DIR *d = opendir(dir);
+    if (!d) return 0;
+    int n = 0;
+    struct dirent *e;
+    while ((e = readdir(d))) {
+        if (e->d_name[0] == '.') continue;
+        char sub[PATH_MAX];
+        if (fmt_path(sub, sizeof sub, "%s/%s", dir, e->d_name) < 0) continue;
+        *bytes += du_path(sub);
+        if (dry) { printf("gc: build-cache/%s [dry-run]\n", e->d_name); n++; continue; }
+        char *const rm[] = { "/usr/bin/rm", "-rf", sub, NULL };
+        run_wait(rm);
+        printf("gc: build-cache/%s removed\n", e->d_name);
+        n++;
+    }
+    closedir(d);
+    return n;
+}
+
+int do_gc_all(int dry) {
+    int n = do_gc(dry);
+    unsigned long long bytes = 0;
+    char dir[PATH_MAX];
+    if (fmt_path(dir, sizeof dir, "%s/build-cache", img_base()) == 0 && access(dir, F_OK) != 0)
+        return n;
+    int c = gc_build_cache(dry, &bytes);
+    if (c > 0)
+        printf("gc: %d build-cache entr%s, %.1f MB %s\n", c, c == 1 ? "y" : "ies",
+               (double)bytes / 1048576.0, dry ? "would be freed" : "freed");
+    return n + c;
 }
 
 int do_gc(int dry) {
@@ -843,7 +899,7 @@ int do_gc(int dry) {
         closedir(d);
     }
     n += gc_cgroups(dry);
-    if (n == 0) printf("gc: khong co gi de don\n");
-    else printf("gc: %d muc%s\n", n, dry ? " (dry-run, chua xoa)" : " da don");
+    if (n == 0) printf("gc: nothing to clean\n");
+    else printf("gc: %d item(s)%s\n", n, dry ? " (dry-run, nothing removed)" : " cleaned");
     return 0;
 }

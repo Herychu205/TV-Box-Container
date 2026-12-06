@@ -231,7 +231,7 @@ int do_logs(const char *id, int follow, int tail) {
     snprintf(path, sizeof path, "%s/container.log", dir);
     snprintf(old, sizeof old, "%s.1", path);
     if (access(path, F_OK) != 0 && access(old, F_OK) != 0) {
-        fprintf(stderr, "khong co log cho '%s'\n", id);
+        fprintf(stderr, "no logs for '%s'\n", id);
         return 1;
     }
     /* --tail spans the rotated file and the live one, oldest first. */

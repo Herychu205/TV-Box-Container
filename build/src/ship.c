@@ -29,7 +29,7 @@ int do_export(const char *image, const char *out) {
  store_key(image, key, sizeof key);
  fmt_path(dir, sizeof dir, "%s/images/%s", img_base(), key);
  if (access(dir, F_OK) != 0) {
-  fprintf(stderr, "khong co image '%s'\n", image);
+  fprintf(stderr, "no such image '%s'\n", image);
   return 1;
  }
  return export_image_dir(dir, image, out, NULL, 1);
@@ -115,7 +115,7 @@ int export_image_dir(const char *dir, const char *label, const char *out,
     }
     long long bsz = (stat(out, &st) == 0) ? (long long)st.st_size : sz;
     printf("export: %s -> %s (%.1f MB)\n", label, out, bsz / 1048576.0);
-    printf("  import tren may dich: minicontainer import %s\n", out);
+    printf("  on the target machine: minicontainer import %s\n", out);
     return 0;
 }
 
@@ -163,11 +163,11 @@ int do_import(const char *bundle, const char *key) {
             }
             json_free(mj, mt);
             if (!ppath[0]) {
-                fprintf(stderr, "minicontainer: import: bundle khong co bien the cho %s\n", MC_ARCH);
+                fprintf(stderr, "minicontainer: import: the bundle has no variant for %s\n", MC_ARCH);
             } else {
                 char inner[PATH_MAX];
                 fmt_path(inner, sizeof inner, "%s/%s", stage, ppath);
-                printf("import: bundle da kien truc — chon bien the %s (may nay %s)\n", parch, MC_ARCH);
+                printf("import: multi-arch bundle - selected the %s variant (this machine is %s)\n", parch, MC_ARCH);
                 rc = do_import(inner, NULL);
             }
         }

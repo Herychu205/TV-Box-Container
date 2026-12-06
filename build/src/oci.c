@@ -166,7 +166,7 @@ int oci_to_argv(const char *bundle, char **av, int maxav) {
             }
             if (fmt_path(g_mnt[k], sizeof g_mnt[0], "--mount=%s:%s:%s%s%s",
                          type[0] ? type : "bind", src, dst, opts[0] ? ":" : "", opts) < 0) {
-                fprintf(stderr, "minicontainer: oci-run: mount spec qua dai, bo qua %s\n", dst);
+                fprintf(stderr, "minicontainer: oci-run: mount spec too long, skipping %s\n", dst);
                 continue;
             }
             av[an++] = g_mnt[k];
