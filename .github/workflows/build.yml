@@ -135,7 +135,7 @@ jobs:
       - name: Build static binary (musl)
         run: |
           docker run --rm -v "$GITHUB_WORKSPACE":/io -w /io/build muslcc/x86_64:${{ matrix.musl }} \
-            sh -c 'rm -f minicontainer && gcc -static -Os -Wall -ffunction-sections -fdata-sections -fno-unwind-tables -fno-asynchronous-unwind-tables -fno-ident -Wl,--gc-sections -Wl,--build-id=none -o minicontainer $(ls src/*.c | grep -v seccomp_strict_) && strip -s minicontainer'
+            sh -c 'rm -f minicontainer && gcc -static -no-pie -fno-pie -Os -Wall -ffunction-sections -fdata-sections -fno-unwind-tables -fno-asynchronous-unwind-tables -fno-ident -Wl,--gc-sections -Wl,--build-id=none -o minicontainer $(ls src/*.c | grep -v seccomp_strict_) && strip -s minicontainer'
           stat -c '%n %s bytes' build/minicontainer
 
       - name: Check binary is static and not bloated
