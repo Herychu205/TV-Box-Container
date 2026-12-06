@@ -609,8 +609,8 @@ static void ui_container_details(const char *id, struct ui_cfg *c) {
     snprintf(dir, sizeof dir, "%s/%s", ui_state_base(), id);
     char cfgp[PATH_MAX];
     snprintf(cfgp, sizeof cfgp, "%s/config", dir);
-    char v_image[UI_LINE] = "", v_net[16] = "", v_ram[32] = "", v_cpu[16] = "", v_pids[32] = "",
-         v_restart[16] = "", v_host[64] = "", v_ip[32] = "", v_pid[16] = "", v_state[16] = "",
+    char v_image[PATH_MAX + 16] = "", v_net[16] = "", v_ram[32] = "", v_cpu[32] = "", v_pids[32] = "",
+         v_restart[16] = "", v_host[64] = "", v_ip[32] = "", v_pid[32] = "", v_state[16] = "",
          v_root[PATH_MAX] = "";
     FILE *f = fopen(cfgp, "r");
     if (f) {
@@ -651,11 +651,13 @@ static void ui_container_details(const char *id, struct ui_cfg *c) {
         snprintf(v_image, sizeof v_image, "rootfs %s", v_root);
     char ram_h[64];
     {
-        long double v = strtold(v_ram, NULL);
+        long long v = strtoll(v_ram, NULL, 10);
         if (v <= 0) snprintf(ram_h, sizeof ram_h, "unlimited");
-        else if (v >= 1073741824.0L) snprintf(ram_h, sizeof ram_h, "%.1Lf GiB", v / 1073741824.0L);
-        else if (v >= 1048576.0L) snprintf(ram_h, sizeof ram_h, "%.0Lf MiB", v / 1048576.0L);
-        else snprintf(ram_h, sizeof ram_h, "%.0Lf KiB", v / 1024.0L);
+        else if (v >= 1073741824LL)                         /* GiB with one decimal */
+            snprintf(ram_h, sizeof ram_h, "%lld.%lld GiB", v / 1073741824LL,
+                     (v % 1073741824LL) / 107374182LL);
+        else if (v >= 1048576LL) snprintf(ram_h, sizeof ram_h, "%lld MiB", v / 1048576LL);
+        else snprintf(ram_h, sizeof ram_h, "%lld KiB", v / 1024LL);
     }
     struct uifield fields[] = {
         { "name", (char *)id, 0, 4, NULL, 0, 0, 0, 0 },
@@ -725,7 +727,7 @@ static void ui_container_details(const char *id, struct ui_cfg *c) {
         if (ui_ask("path inside the container", inside, inside, sizeof inside) < 0) return;
         if (ui_ask("path on this machine", out, out, sizeof out) < 0) return;
         a[m++] = (char *)"cp";
-        static char spec[UI_LINE];
+        static char spec[2 * UI_LINE];
         snprintf(spec, sizeof spec, "%s:%s", id, inside);
         a[m++] = spec;
         a[m++] = out;
@@ -1235,7 +1237,8 @@ static void ui_ship_done(const char *out) {
     char size[64] = "", sum[128] = "", buf[512];
     struct stat st;
     if (stat(out, &st) == 0)
-        snprintf(size, sizeof size, "%.1f MB", st.st_size / 1048576.0);
+        snprintf(size, sizeof size, "%lld.%lld MB", (long long)st.st_size / 1048576LL,
+                 ((long long)st.st_size % 1048576LL) * 10 / 1048576LL);
     char *const sh[] = { "/usr/bin/sha256sum", (char *)out, NULL };
     char hex[80] = "";
     if (run_capture(sh, buf, sizeof buf) == 0) {
