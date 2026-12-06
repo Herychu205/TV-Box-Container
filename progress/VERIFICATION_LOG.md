@@ -2173,3 +2173,25 @@ entry, dry-run reported "1 build-cache entry, 5.0 MB would be freed", then remov
 `test.sh` now rebuilds the optional profile fixture (`/root/mcpull/web-proxy-rootfs.tar.gz`) from the
 live rootfs when it is missing, so the three `pull <profile>` cases no longer turn into skips after a
 clean-up (they were 4 skips before that fallback).
+
+## 2026-12-07 — v2.2.0 committed, tagged and released
+
+- Six commits on `main` (runtime + menu, tests, catalog, integration suite, measurements, docs),
+  tag **v2.2.0** (annotated, on `9645544`), release published by CI with 8 assets:
+  `minicontainer-linux-{aarch64,x86_64,armv7l,riscv64}`, `test.sh`, `test-compat.sh`,
+  `smoke-ui.sh`, `smoke-docker.sh`, `smoke-sdk.sh`, `install.sh`, `SHA256SUMS.txt`.
+  All four binaries pass `sha256sum -c SHA256SUMS.txt`.
+- CI was red on the first attempt: the **riscv64** static link failed with
+  `ld: read-only segment has dynamic relocations`, because that muslcc toolchain defaults to PIE.
+  Reproduced locally in the same image (fails without `-no-pie`, links with it) and fixed in the
+  matrix build step (the first attempt patched the wrong copy of the command line — the
+  `install.sh` smoke step reuses it).
+- Installed the **released** binaries on both machines and verified them:
+
+| machine | version | bytes | sha256 | checks |
+|---|---|---|---|---|
+| laptop x86_64 | 2.2.0 (musl, static) | 288 680 | `f832b682…` | `smoke-ui` 12/0, `smoke-sdk` 11/0, Update screen: "up to date (2.2.0)" |
+| TV Box aarch64 | 2.2.0 (musl, static) | 313 264 | `592bc18e…` | `run` works, 2 images in the store, `test.sh` **191 PASS / 0 FAIL / 1 SKIP** |
+
+- The menu catalog now fetches `catalog/apps.json` straight from `main` and lists all 12 apps
+  (measured on the laptop after the push).

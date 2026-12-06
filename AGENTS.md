@@ -152,6 +152,14 @@ ssh root@<IP_BOX> 'cd /root && MC=/usr/local/bin/minicontainer ROOTFS=/opt/rootf
 - Image thiếu `/etc/resolv.conf` làm `socket.getfqdn()` của Python chặn ~5 s trước khi `listen`
   (`HTTPServer.server_bind`), dễ bị đọc nhầm là "container không chạy".
 
+## 5a. v2.2.0 đã release (2026-12-07)
+
+- `main` có 6 commit mới, tag **v2.2.0**, release 8 asset (4 binary musl + 5 script + SHA256SUMS);
+  CI 4 arch xanh (riscv64 cần `-no-pie` — muslcc riscv64 mặc định PIE, xem `build.yml`).
+- Máy đang chạy: laptop x86_64 `288.680 B` sha `f832b682…`; box aarch64 `313.264 B` sha `592bc18e…`
+  (cả hai bản release, `test.sh` trên box với binary release: 191/0/1).
+- Soak 24 h vẫn **chưa** đạt (Run 3 dừng ở 1 000 round theo yêu cầu).
+
 ## 5b. Trạng thái chạy lại toàn bộ (2026-12-06 19:0x)
 
 - Box giờ chạy binary cuối `8e17eafb…` (337.776 B) ở `/usr/local/bin/minicontainer`; soak **Run 3**
