@@ -1,16 +1,16 @@
 #!/usr/bin/env bash
-# demo-cross-ship.sh — demo ship container 2 chiều TV Box <-> Laptop bằng minicontainer
+# demo-cross-ship.sh - ship a container in both directions (TV Box <-> laptop) with minicontainer
 #
-# Cách chạy (KHÔNG hard-code IP/mật khẩu):
-#   ./build-local.sh            # 1 lần: build binary aarch64 + x86_64 từ source
+# How to run (no hard-coded IP or password):
+#   ./build-local.sh            # once: build the aarch64 + x86_64 binaries from source
 #   BOX=<IP_BOX> SSHPASS_FILE=/path/to/pass.txt bash demo-cross-ship.sh
-# Không chạy build-local.sh thì script tự tải binary từ release GitHub (v2.0.0).
+# Without build-local.sh the script downloads the binaries from the GitHub release (v2.0.0).
 #
-# Biến bắt buộc:
-#   BOX           địa chỉ Tailscale/LAN của TV Box
-#   SSHPASS_FILE  file chứa mật khẩu SSH (chmod 600)
-# Biến tuỳ chọn:
-#   SKIP_CLEANUP=1   bỏ qua dọn rác đầu script
+# Required variables:
+#   BOX           Tailscale/LAN address of the TV Box
+#   SSHPASS_FILE  file holding the SSH password (chmod 600)
+# Optional variables:
+#   SKIP_CLEANUP=1   skip the cleanup at the start of the script
 #   RELEASE_VER=2.0.0
 set -euo pipefail
 
@@ -18,101 +18,108 @@ DEMO_DIR="$(cd "$(dirname "$0")" && pwd)"
 RESULTS="$DEMO_DIR/results"
 mkdir -p "$RESULTS"
 
-: "${BOX:?Cần đặt BOX=<IP_BOX>}"
-: "${SSHPASS_FILE:?Cần đặt SSHPASS_FILE=<file chứa mật khẩu>}"
-[ -r "$SSHPASS_FILE" ] || { echo "Không đọc được SSHPASS_FILE" >&2; exit 1; }
+: "${BOX:?set BOX=<IP_BOX>}"
+: "${SSHPASS_FILE:?set SSHPASS_FILE=<file with the ssh password>}"
+[ -r "$SSHPASS_FILE" ] || { echo "cannot read SSHPASS_FILE" >&2; exit 1; }
 
 RELEASE_VER="${RELEASE_VER:-2.0.0}"
+# Where the demo installs and uses minicontainer on the box. Change it to keep an
+# existing install (e.g. one that a long soak is using) untouched:
+#   MC_DIR=/opt/mc-demo bash demo-cross-ship.sh
+MC_DIR="${MC_DIR:-/usr/local/bin}"
+MCBIN="$MC_DIR/minicontainer"
 RELEASE_URL="https://github.com/NAMKHANH145/TV-Box-Container/releases/download/v${RELEASE_VER}"
-# Ưu tiên binary build từ source (./build-local.sh); thiếu thì mới tải release.
+# Prefer the binary built from source (./build-local.sh); only download the release otherwise.
 LOCAL_ARM="$DEMO_DIR/minicontainer-linux-aarch64"
 LOCAL_X86="$DEMO_DIR/minicontainer-linux-x86_64"
 SCIP_OPTS=(-q -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o ConnectTimeout=15)
 SSH_OPTS=(-q -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o ConnectTimeout=15)
 
-# Mô tả từng bước: máy nào, làm gì, gõ lệnh gì, thấy gì.
-# In ra trước khi chạy để người xem theo dõi được như đang gõ terminal.
+# What each step does: which machine, what it does, which command, what you should see.
+# Printed before the step runs so a reader can follow along as if typing it.
 declare -A NOTE=(
-[P1]='MÁY  : Laptop (terminal bạn đang đứng)
-VIỆC : Chuẩn bị binary minicontainer cho laptop
-GÕ   : $ ./build-local.sh
-       $ ./minicontainer-linux-x86_64 --version
-THẤY : minicontainer 2.1.0 (x86_64, glibc, static)'
-[P2]='MÁY  : TV BOX (qua SSH)
-VIỆC : Dọn container/image cũ để demo bắt đầu sạch
-GÕ   : $ minicontainer ps
-       $ minicontainer rm -f <id>      (với từng container còn sót)
-       $ minicontainer rmi <image>     (với từng image còn sót)
-THẤY : containers: (trong) · images: 0 hoặc 1'
-[P3]='MÁY  : Laptop -> TV BOX (archive)
-VIỆC : Đóng gói app-box/ thành 1 file .tar.gz rồi giải nén trên box
-GÕ   : $ tar czf app-box.tar.gz -C . app-box
-       $ scp app-box.tar.gz root@<IP_BOX>:/root/demo-mc/
-       $ ssh root@<IP_BOX> "cd /root/demo-mc && rm -rf app-box && tar xzf app-box.tar.gz"
-THẤY : sha256 khớp, 3 file: Dockerfile, resolv.conf, weather.py'
-[A1]='MÁY  : Laptop -> TV BOX (scp)
-VIỆC : Chuyển binary aarch64 build từ source sang box
-GÕ   : $ scp minicontainer-linux-aarch64 root@<IP_BOX>:/root/
-       $ sha256sum /root/minicontainer-linux-aarch64
-THẤY : sha256 của binary aarch64'
-[A2]='MÁY  : TV BOX
-VIỆC : Cài binary và kiểm tra môi trường
-GÕ   : $ install -m755 /root/minicontainer-linux-aarch64 /usr/local/bin/minicontainer
-       $ minicontainer --version
-       $ minicontainer check
-THẤY : 2.1.0 (aarch64, musl, static) + 11 dòng ok'
-[A3]='MÁY  : TV BOX
-VIỆC : Build app thời tiết cho arm64 rồi chạy
-GÕ   : $ minicontainer pull --platform=linux/arm64 python:3.12-alpine
-       $ minicontainer build --no-cache --platform=linux/arm64 -t weather-arm:1 /root/demo-mc/app-box
-       $ minicontainer run -d --name weather-box --image=weather-arm-1 --ram=96M --net=bridge python /app/weather.py
-       $ minicontainer logs weather-box
-THẤY : JSON thời tiết Hà Nội, ran_on.arch = aarch64'
-[A4]='MÁY  : TV BOX
-VIỆC : Chỉ build bản arm64, rồi export tự tạo bản x86_64 từ delta app
-GÕ : $ minicontainer export --arch=x86_64 weather-arm-1 -o /root/demo-mc/weather-multi.tar.gz
-THẤY : 1 lệnh: tự tải base x86_64, ghép delta app, ra 1 file chứa aarch64.tar + x86_64.tar + multiarch.json'
-[A5]='MÁY : TV BOX -> Laptop (scp)
-VIỆC : Chỉ gửi 1 bundle duy nhất sang laptop
-GÕ   : $ scp root@<IP_BOX>:/root/demo-mc/weather-multi.tar.gz results/
-THẤY : sha256 trùng khớp với bên box'
-[A6]='MÁY  : Laptop (trong harness ubuntu:24.04)
-VIỆC : Import bundle — runtime TỰ CHỌN đúng biến thể x86_64 cho máy này
-GÕ   : $ minicontainer import /demo/results/weather-multi.tar.gz
-       $ minicontainer run -d --name weather-from-box --image=weather-arm-1 --ram=96M --net=bridge python /app/weather.py
-       $ minicontainer logs weather-from-box
-THẤY : "chon bien the x86_64", chạy native, cùng nhiệt độ/độ ẩm'
-[B1]='MÁY  : Laptop
-VIỆC : Xác nhận binary x86_64 dùng đúng bản build từ source
-GÕ   : $ ./minicontainer-linux-x86_64 --version
-THẤY : 2.1.0 (x86_64, glibc, static)'
-[B2]='MÁY  : Laptop (trong harness)
-VIỆC : Kiểm tra môi trường chạy container
-GÕ   : $ minicontainer check
-THẤY : 12 dòng ok'
-[B3]='MÁY  : Laptop
-VIỆC : Build app GitHub cho x86 chạy thử, build bản arm, xuất 1 bundle đa arch + 1 bản x86 để thử sai
-GÕ   : $ minicontainer pull --platform=linux/amd64 python:3.12-alpine
-       $ minicontainer build --no-cache --platform=linux/amd64 -t repoinfo-x86:1 /demo/app-laptop
-       $ minicontainer run -d --name repoinfo-local --image=repoinfo-x86-1 --ram=96M --net=bridge python /app/repoinfo.py
-       $ minicontainer logs repoinfo-local
-       $ minicontainer pull --platform=linux/arm64 python:3.12-alpine
-       $ minicontainer build --no-cache --platform=linux/arm64 -t repoinfo-arm:1 /demo/app-laptop
-       $ minicontainer export repoinfo-x86-1 -o /demo/results/repoinfo-x86-only.tar.gz
-       $ minicontainer export --arch=aarch64 repoinfo-arm-1 repoinfo-x86-1 -o /demo/results/repoinfo-multi.tar.gz
-THẤY : log x86_64; 1 bundle đa arch + 1 bundle chỉ x86_64'
-[B4]='MÁY  : Laptop -> TV BOX (scp)
-VIỆC : Gửi 1 bundle đa arch + 1 bundle x86 (phản diện)
-GÕ   : $ scp repoinfo-multi.tar.gz repoinfo-x86-only.tar.gz root@<IP_BOX>:/root/demo-mc/
-THẤY : sha256 trùng khớp'
-[B5]='MÁY  : TV BOX
-VIỆC : Thử bundle chỉ x86 (phải lỗi), rồi import bundle đa arch — runtime tự chọn aarch64
-GÕ   : $ minicontainer import /root/demo-mc/repoinfo-x86-only.tar.gz
-       $ minicontainer run --image=repoinfo-x86-1 python /app/repoinfo.py      -> Exec format error
-       $ minicontainer import /root/demo-mc/repoinfo-multi.tar.gz             -> chon bien the aarch64
-       $ minicontainer run -d --name repoinfo-box --image=repoinfo-arm-1 python /app/repoinfo.py
-THẤY : FAIL ĐỘ x86, rồi OK native aarch64, cùng repo/stars'
-[Z]='VIỆC : Tổng kết — log từng bước nằm trong results/'
+[P1]='MACHINE : Laptop (the terminal you are in)
+TASK    : prepare the minicontainer binary for the laptop
+TYPE    : $ ./build-local.sh
+          $ ./minicontainer-linux-x86_64 --version
+SEE     : minicontainer 2.2.0 (x86_64, glibc, static)'
+[P2]='MACHINE : TV BOX (over SSH)
+TASK    : clear old containers/images so the demo starts clean
+TYPE    : $ minicontainer ps
+          $ minicontainer rm -f <id>      (for every container left behind)
+          $ minicontainer rmi <image>     (for every image left behind)
+SEE     : containers: (empty) - images: 0 or 1'
+[P3]='MACHINE : Laptop -> TV BOX (archive)
+TASK    : pack app-box/ into one .tar.gz and unpack it on the box
+TYPE    : $ tar czf app-box.tar.gz -C . app-box
+          $ scp app-box.tar.gz root@<IP_BOX>:/root/demo-mc/
+          $ ssh root@<IP_BOX> "cd /root/demo-mc && rm -rf app-box && tar xzf app-box.tar.gz"
+SEE     : matching sha256, 3 files: Dockerfile, resolv.conf, weather.py'
+[A1]='MACHINE : Laptop -> TV BOX (scp)
+TASK    : copy the aarch64 binary built from source to the box
+TYPE    : $ scp minicontainer-linux-aarch64 root@<IP_BOX>:/root/
+          $ sha256sum /root/minicontainer-linux-aarch64
+SEE     : the sha256 of the aarch64 binary'
+[A2]='MACHINE : TV BOX
+TASK    : install the binary and check the machine
+TYPE    : $ install -m755 /root/minicontainer-linux-aarch64 $MCBIN
+          $ minicontainer --version
+          $ minicontainer check
+SEE     : 2.2.0 (aarch64, musl, static) and 11 ok lines'
+[A3]='MACHINE : TV BOX
+TASK    : build the weather app for arm64 and run it
+TYPE    : $ minicontainer pull --platform=linux/arm64 python:3.12-alpine
+          $ minicontainer build --no-cache --platform=linux/arm64 -t weather-arm:1 /root/demo-mc/app-box
+          $ minicontainer run -d --name weather-box --image=weather-arm-1 --ram=96M --net=bridge python /app/weather.py
+          $ minicontainer logs weather-box
+SEE     : Hanoi weather JSON, ran_on.arch = aarch64'
+[A4]='MACHINE : TV BOX
+TASK    : build only the arm64 variant, then let export create the x86_64 one from the app delta
+TYPE    : $ minicontainer export --arch=x86_64 weather-arm-1 -o /root/demo-mc/weather-multi.tar.gz
+SEE     : one command: it downloads the x86_64 base, applies the app delta and writes one file
+          holding aarch64.tar + x86_64.tar + multiarch.json'
+[A5]='MACHINE : TV BOX -> Laptop (scp)
+TASK    : send that single bundle back to the laptop
+TYPE    : $ scp root@<IP_BOX>:/root/demo-mc/weather-multi.tar.gz results/
+SEE     : sha256 identical to the one on the box'
+[A6]='MACHINE : Laptop (inside the ubuntu:24.04 harness)
+TASK    : import the bundle - the runtime PICKS the x86_64 variant for this machine
+TYPE    : $ minicontainer import /demo/results/weather-multi.tar.gz
+          $ minicontainer run -d --name weather-from-box --image=weather-arm-1 --ram=96M --net=bridge python /app/weather.py
+          $ minicontainer logs weather-from-box
+SEE     : "selected the x86_64 variant", native run, same temperature/humidity'
+[B1]='MACHINE : Laptop
+TASK    : confirm the x86_64 binary really is the one built from source
+TYPE    : $ ./minicontainer-linux-x86_64 --version
+SEE     : 2.2.0 (x86_64, glibc, static)'
+[B2]='MACHINE : Laptop (inside the harness)
+TASK    : check that this machine can run containers
+TYPE    : $ minicontainer check
+SEE     : 12 ok lines'
+[B3]='MACHINE : Laptop
+TASK    : build the GitHub app for x86 and try it, build the arm version, export one multi-arch
+          bundle plus one x86-only bundle for the negative case
+TYPE    : $ minicontainer pull --platform=linux/amd64 python:3.12-alpine
+          $ minicontainer build --no-cache --platform=linux/amd64 -t repoinfo-x86:1 /demo/app-laptop
+          $ minicontainer run -d --name repoinfo-local --image=repoinfo-x86-1 --ram=96M --net=bridge python /app/repoinfo.py
+          $ minicontainer logs repoinfo-local
+          $ minicontainer pull --platform=linux/arm64 python:3.12-alpine
+          $ minicontainer build --no-cache --platform=linux/arm64 -t repoinfo-arm:1 /demo/app-laptop
+          $ minicontainer export repoinfo-x86-1 -o /demo/results/repoinfo-x86-only.tar.gz
+          $ minicontainer export --arch=aarch64 repoinfo-arm-1 repoinfo-x86-1 -o /demo/results/repoinfo-multi.tar.gz
+SEE     : the x86_64 log; one multi-arch bundle and one x86_64-only bundle'
+[B4]='MACHINE : Laptop -> TV BOX (scp)
+TASK    : send one multi-arch bundle and the x86-only bundle (negative case)
+TYPE    : $ scp repoinfo-multi.tar.gz repoinfo-x86-only.tar.gz root@<IP_BOX>:/root/demo-mc/
+SEE     : matching sha256'
+[B5]='MACHINE : TV BOX
+TASK    : try the x86-only bundle (must fail), then import the multi-arch one - the runtime picks aarch64
+TYPE    : $ minicontainer import /root/demo-mc/repoinfo-x86-only.tar.gz
+          $ minicontainer run --image=repoinfo-x86-1 python /app/repoinfo.py      -> Exec format error
+          $ minicontainer import /root/demo-mc/repoinfo-multi.tar.gz             -> selected the aarch64 variant
+          $ minicontainer run -d --name repoinfo-box --image=repoinfo-arm-1 python /app/repoinfo.py
+SEE     : FAILS on x86, then runs natively on aarch64, same repo/stars'
+[Z]='TASK : wrap up - one log per step lives in results/'
 )
 
 step() {
@@ -134,7 +141,8 @@ box() {
     sshpass -f "$SSHPASS_FILE" ssh "${SSH_OPTS[@]}" "root@${BOX}" "$@"
 }
 box_sh() {
-    box "set -eu; $1"
+    local script="${1//__MCBIN__/$MCBIN}"
+    box "set -eu; $script"
 }
 from_box() {
     sshpass -f "$SSHPASS_FILE" scp "${SCIP_OPTS[@]}" "root@${BOX}:$1" "$2"
@@ -143,7 +151,7 @@ put_box() {
     sshpass -f "$SSHPASS_FILE" scp "${SCIP_OPTS[@]}" "$1" "root@${BOX}:$2"
 }
 laptop() {
-    local script="$1"
+    local script="${1//__MCBIN__//usr/local/bin/minicontainer}"
     docker run --rm --privileged -e MC_SETUP="$LAPTOP_SETUP" \
         -v "$DEMO_DIR":/demo -w /demo mc-demo-laptop \
         bash -c 'set -eu; eval "$MC_SETUP"; eval "$1"' _ "$script"
@@ -160,16 +168,16 @@ install -m755 /demo/minicontainer-linux-x86_64 /usr/local/bin/minicontainer
 '
 
 echo "############################################################"
-echo "# MÁY: TV BOX (aarch64) và Laptop (x86_64, harness Docker)  #"
+echo "# MACHINES: TV BOX (aarch64) and Laptop (x86_64 harness)     #"
 echo "############################################################"
 
-step P1 "binary-tu-source-hoac-release-x86_64" bash -c "
+step P1 "binary-from-source-or-release-x86_64" bash -c "
 cd '$DEMO_DIR'
 if [ -x '$LOCAL_X86' ]; then
-  echo '--- dùng binary build từ source (demo-cross-ship/build-local.sh) ---'
+  echo '--- using the binary built from source (demo-cross-ship/build-local.sh) ---'
   sha256sum '$LOCAL_X86'
 else
-  echo '--- không có binary local, tải release GitHub ---'
+  echo '--- no local binary, downloading the GitHub release ---'
   curl -fsSL -o minicontainer-linux-x86_64 '$RELEASE_URL/minicontainer-linux-x86_64'
   curl -fsSL -o SHA256SUMS.txt '$RELEASE_URL/SHA256SUMS.txt'
   grep ' minicontainer-linux-x86_64\$' SHA256SUMS.txt | sha256sum -c -
@@ -184,7 +192,7 @@ fi
 
 if [ "${SKIP_CLEANUP:-0}" != 1 ]; then
     step P2 "clean-box-junk" box_sh '
-MC=/usr/local/bin/minicontainer
+MC=__MCBIN__
 [ -x "$MC" ] || MC=/bin/true
 for id in $($MC ps 2>/dev/null | awk "\$2 == \"RUNNING\" || \$2 == \"STOPPED\" {print \$1}"); do $MC rm -f "$id" >/dev/null 2>&1 || true; done
 rm -f /root/mc-test*.log /root/mc-test*.done /root/rb.log /root/box-*.sh /root/box-*.log \
@@ -197,7 +205,7 @@ rm -rf /root/tasksvc /root/recipes /root/tests /root/demo-mc
 mkdir -p /root/demo-mc
 for i in $($MC images 2>/dev/null | awk "NR>1{print \$1}"); do $MC rmi "$i" >/dev/null 2>&1 || true; done
 echo "containers: $($MC ps 2>&1 | head -1)"
-echo "images: $($MC images 2>/dev/null | grep -vc "IMAGE\|chua co image")"
+echo "images: $($MC images 2>/dev/null | grep -vc "IMAGE\|no images yet")"
 '
 fi
 
@@ -211,16 +219,16 @@ do_p3() {
 step P3 "copy-app-to-box" do_p3
 
 ###############################################################################
-# CHIỀU A: TV BOX -> LAPTOP (chương trình lấy thời tiết từ Open-Meteo)
+# DIRECTION A: TV BOX -> LAPTOP (a program that reads the weather from Open-Meteo)
 ###############################################################################
 
 do_a1() {
     if [ -f "$LOCAL_ARM" ]; then
-        echo "--- dùng binary build từ source ---"
+        echo "--- using the binary built from source ---"
         put_box "$LOCAL_ARM" /root/minicontainer-linux-aarch64
         box 'sha256sum /root/minicontainer-linux-aarch64'
     else
-        echo "--- không có binary local, tải release GitHub trên box ---"
+        echo "--- no local binary, downloading the GitHub release on the box ---"
         box_sh "
 cd /root
 curl -fsSL -o minicontainer-linux-aarch64 '$RELEASE_URL/minicontainer-linux-aarch64'
@@ -230,17 +238,17 @@ sha256sum minicontainer-linux-aarch64
 "
     fi
 }
-step A1 "box-binary-tu-source-hoac-release" do_a1
+step A1 "box-binary-from-source-or-release" do_a1
 
 step A2 "box-install-and-check" box_sh '
-install -m755 /root/minicontainer-linux-aarch64 /usr/local/bin/minicontainer
-/usr/local/bin/minicontainer --version
-/usr/local/bin/minicontainer check
+mkdir -p "$(dirname __MCBIN__)" && install -m755 /root/minicontainer-linux-aarch64 __MCBIN__
+__MCBIN__ --version
+__MCBIN__ check
 '
 
 step A3 "box-build-and-run-weather" box_sh '
 set -eu
-MC=/usr/local/bin/minicontainer
+MC=__MCBIN__
 $MC pull --platform=linux/arm64 python:3.12-alpine
 $MC build --no-cache --platform=linux/arm64 -t weather-arm:1 /root/demo-mc/app-box
 $MC run -d --name weather-box --image=weather-arm-1 --ram=96M --net=bridge python /app/weather.py
@@ -250,7 +258,7 @@ $MC logs weather-box
 
 step A4 "box-export-normalized-x86" box_sh '
 set -eu
-MC=/usr/local/bin/minicontainer
+MC=__MCBIN__
 $MC export --arch=x86_64 weather-arm-1 -o /root/demo-mc/weather-multi.tar.gz
 sha256sum /root/demo-mc/weather-multi.tar.gz
 ls -lh /root/demo-mc/weather-multi.tar.gz
@@ -265,25 +273,25 @@ do_a5() {
 step A5 "scp-bundle-box-to-laptop" do_a5
 
 step A6 "laptop-import-and-confirm" laptop '
-MC=/usr/local/bin/minicontainer
-echo "--- phiên bản ---"; $MC --version
-echo "--- import bundle đa kiến trúc ---"; $MC import /demo/results/weather-multi.tar.gz | tee /dev/stderr | grep -q "chon bien the x86_64"
-echo "--- chạy ---"; $MC run -d --name weather-from-box --image=weather-arm-1 --ram=96M --net=bridge python /app/weather.py
+MC=__MCBIN__
+echo "--- version ---"; $MC --version
+echo "--- import the multi-arch bundle ---"; $MC import /demo/results/weather-multi.tar.gz | tee /dev/stderr | grep -q "selected the x86_64 variant"
+echo "--- run ---"; $MC run -d --name weather-from-box --image=weather-arm-1 --ram=96M --net=bridge python /app/weather.py
 sleep 12
 echo "--- log ---"; OUT=$($MC logs weather-from-box); echo "$OUT"
 echo "$OUT" | grep -q "\"program\": \"weather.py\""
 echo "$OUT" | grep -q "\"arch\": \"x86_64\""
-echo "=> XÁC NHẬN: chạy trên laptop (x86_64), cùng chương trình weather.py"
+echo "=> CONFIRMED: runs on the laptop (x86_64), same weather.py program"
 '
 
 ###############################################################################
-# CHIỀU B: LAPTOP -> TV BOX (chương trình lấy thông tin repo từ GitHub API)
+# DIRECTION B: LAPTOP -> TV BOX (a program that reads repo info from the GitHub API)
 ###############################################################################
 
-step B1 "laptop-binary-tu-source-hoac-release" bash -c "
+step B1 "laptop-binary-from-source-or-release" bash -c "
 cd '$DEMO_DIR'
 if [ -x '$LOCAL_X86' ]; then
-  echo '--- dùng binary build từ source ---'
+  echo '--- using the binary built from source ---'
   sha256sum '$LOCAL_X86'
 else
   curl -fsSL -o minicontainer-linux-x86_64 '$RELEASE_URL/minicontainer-linux-x86_64'
@@ -295,20 +303,20 @@ chmod +x minicontainer-linux-x86_64
 "
 
 step B2 "laptop-check" laptop '
-/usr/local/bin/minicontainer check
+__MCBIN__ check
 '
 
 step B3 "laptop-build-run-x86-and-export-arm" laptop '
 set -eu
-MC=/usr/local/bin/minicontainer
-echo "--- base x86 + build + chạy thử trên laptop ---"
+MC=__MCBIN__
+echo "--- x86 base + build + try it on the laptop ---"
 $MC pull --platform=linux/amd64 python:3.12-alpine
 $MC build --no-cache --platform=linux/amd64 -t repoinfo-x86:1 /demo/app-laptop
 $MC run -d --name repoinfo-local --image=repoinfo-x86-1 --ram=96M --net=bridge python /app/repoinfo.py
 sleep 12
 OUT=$($MC logs repoinfo-local); echo "$OUT"
 echo "$OUT" | grep -q "\"program\": \"repoinfo.py\""
-echo "--- base arm64 + build cho box + export ---"
+echo "--- arm64 base + build for the box + export ---"
 $MC pull --platform=linux/arm64 python:3.12-alpine
 $MC build --no-cache --platform=linux/arm64 -t repoinfo-arm:1 /demo/app-laptop
 $MC export repoinfo-x86-1 -o /demo/results/repoinfo-x86-only.tar.gz
@@ -326,28 +334,28 @@ step B4 "scp-bundle-laptop-to-box" do_b4
 
 step B5 "box-import-and-run" box_sh '
 set -eu
-MC=/usr/local/bin/minicontainer
-echo "--- phan dien: bundle chi x86 tren box ARM ---"
+MC=__MCBIN__
+echo "--- negative case: an x86-only bundle on the ARM box ---"
 $MC import /root/demo-mc/repoinfo-x86-only.tar.gz >/dev/null
 set +e
 WRONG=$($MC run --rm --image=repoinfo-x86-1 --ram=96M python /app/repoinfo.py 2>&1); RC=$?
 set -e
 echo "$WRONG"
-[ $RC -ne 0 ] || { echo "that: x86 chay duoc tren ARM?"; exit 1; }
-echo "=> FAIL DO: bundle chi x86 khong chay duoc tren box ARM"
-echo "--- bundle da kien truc: tu chon aarch64 ---"
-$MC import /root/demo-mc/repoinfo-multi.tar.gz | tee /dev/stderr | grep -q "chon bien the aarch64"
+[ $RC -ne 0 ] || { echo "unexpected: an x86 binary ran on ARM?"; exit 1; }
+echo "=> FAILS AS EXPECTED: an x86-only bundle cannot run on the ARM box"
+echo "--- multi-arch bundle: picks aarch64 by itself ---"
+$MC import /root/demo-mc/repoinfo-multi.tar.gz | tee /dev/stderr | grep -q "selected the aarch64 variant"
 $MC run -d --name repoinfo-box --image=repoinfo-arm-1 --ram=96M --net=bridge python /app/repoinfo.py
 sleep 12
 OUT=$($MC logs repoinfo-box); echo "$OUT"
 echo "$OUT" | grep -q "\"program\": \"repoinfo.py\""
 echo "$OUT" | grep -q "\"arch\": \"aarch64\""
 echo "$OUT" | grep -q "\"kernel\": \"6.18.38-meson64\""
-echo "=> XÁC NHẬN: chạy trên TV Box (aarch64), cùng chương trình repoinfo.py"
+echo "=> CONFIRMED: runs on the TV Box (aarch64), same repoinfo.py program"
 '
 
 step Z "summary" bash -c '
-echo "Hoàn tất 2 chiều: Box -> Laptop và Laptop -> Box."
-echo "Log từng bước nằm trong: '"$RESULTS"'"
+echo "Both directions are done: Box -> Laptop and Laptop -> Box."
+echo "One log per step lives in: '"$RESULTS"'"
 ls -1 '"$RESULTS"'/*.log
 '
