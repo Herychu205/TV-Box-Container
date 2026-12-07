@@ -3,6 +3,32 @@
 All measured numbers refer to the environment recorded in
 [progress/VERIFICATION_LOG.md](progress/VERIFICATION_LOG.md). Hardware-only claims are marked.
 
+## 2.3.0 — 2026-12-07
+
+Đi vào trong container như `conda activate`, và bước ra mà container vẫn chạy.
+
+### Added
+
+- **`minicontainer shell <id> [cmd...]`** (alias `enter`, và `exec <id>` không có lệnh): mở shell
+  tương tác **bên trong** container qua đúng namespace của nó. Prompt đổi thành `mc(<id>) … #`
+  (`PS1`, `MC_CONTAINER`, `MC_PROMPT` được export), banner nói rõ "exit / Ctrl-D để quay ra, container
+  vẫn chạy"; khi ra, in `left <id> - it is still running (stop: minicontainer stop <id>)`.
+  Ctrl-C trong shell chỉ ngắt lệnh trong container (SIGINT/SIGQUIT được bỏ qua ở tiến trình cha).
+- **Menu → Containers → Enter it (interactive shell)**: vào bằng menu, ra bằng `exit`; sau khi ra có
+  màn `still RUNNING` với 4 lựa chọn: vào lại / để nó chạy và về menu / stop / remove.
+- **Create chạy xong thì hỏi ngay**: container detach vừa tạo mà đang chạy → menu `Enter it now` /
+  `Leave it running`. Đây là flow kiểu `conda create` → `conda activate`.
+- Container không có `/bin/sh` được báo rõ ("has no /bin/sh, run a command instead"). Container đã
+  dừng được báo kèm lệnh `start`.
+
+### Tests
+
+- `test.sh` thêm nhóm **P4.8** (6 case): lệnh chạy trong container, ra khỏi shell mà container vẫn
+  chạy, `PS1` có tên container, `exec <id>` = vào shell, `shell <id> <cmd>` chạy một lệnh, container
+  dừng bị từ chối kèm gợi ý.
+- `smoke-ui.sh` thêm case pty: với state giả (container đang chạy) màn Actions phải có
+  "Enter it (interactive shell)".
+
 ## 2.2.0 — 2026-12-07
 
 Device passthrough và một lớp `docker run` quen thuộc, vẫn là một binary tĩnh duy nhất và

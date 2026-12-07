@@ -194,7 +194,8 @@ ssh root@<IP_BOX> 'cd /root && MC=/usr/local/bin/minicontainer ROOTFS=/opt/rootf
    đầy, footer 2 dòng; thứ tự: Containers, Create a container, Run, Images, Settings, Doctor, Ship,
    Update, Help, Quit. Compose và OTA A/B **đã xoá khỏi binary** (menu lẫn CLI). Entry 1 khi chưa có
    container chỉ hiện 4 lối đi an toàn (không mở menu hành động rỗng); chọn container → màn cấu hình
-   read-only rồi `Actions` **lọc theo trạng thái** (STOPPED chỉ Start, RUNNING mới có stats/stop/restart/exec/cp).
+   read-only rồi `Actions` **lọc theo trạng thái** (RUNNING có **Enter it** = `shell`, ra ngoài vẫn
+   chạy) (STOPPED chỉ Start, RUNNING mới có stats/stop/restart/exec/cp).
    `MC_STATE_BASE` cho phép test UI mà không cần root. Entry 4 có **catalog** (`catalog/apps.json`,
    cache ở `/var/lib/minicontainer/catalog.json`, `MC_CATALOG_URL`/`MC_CATALOG_FILE` để test offline).
    Entry 7 **Ship** chỉ đóng gói thành một file `.tar.gz` (pack / pack cho arch khác / unpack / trong

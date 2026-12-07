@@ -127,7 +127,7 @@ minicontainer run [--name=ID] [-d] [--rm] [--restart=no|on-failure|always] [--in
                  [--seccomp=default|strict|FILE.json] [--ulimit nofile=1024]
                  [--health-cmd=CMD] [--emulate] CMD [ARGS...]
 minicontainer docker run [Docker-like flags] IMAGE [CMD...]   # facade over run
-minicontainer ps|stats|logs|inspect|stop|rm|start|restart|exec|cp ...
+minicontainer ps|stats|logs|inspect|stop|rm|start|restart|shell|exec|cp ...
 minicontainer pull REF | pull --offline=DIR | images | load | save | rmi | gc
 minicontainer build -t NAME:tag [-f Dockerfile] [--no-cache] [--platform=linux/arm64] CONTEXT
 minicontainer export IMAGE -o BUNDLE | export --arch=ARCH [--base=REF] IMAGE -o MULTI | import BUNDLE [--verify=KEY]
@@ -170,6 +170,23 @@ inherited; no TTY is allocated). Unsupported flags fail loudly. It is **not** Do
 starts a Docker daemon; `--entrypoint` plus a command is passed as an explicit argv to `run`.
 Without `--network`, it keeps the native default (`host`), not Docker's `bridge`; pass
 `--network=bridge` to opt in explicitly.
+
+## Going inside a container (and coming back out)
+
+`shell` puts you in the container with a prompt that says so, and leaving it does **not** stop the
+container - the `conda activate` idea:
+
+```bash
+sudo minicontainer shell web1          # prompt becomes:  mc(web1) / #  ... exit / Ctrl-D to leave
+sudo minicontainer exec web1           # same thing
+sudo minicontainer shell web1 /bin/ls  # one command instead of a shell
+# exit -> "left web1 - it is still running (stop: minicontainer stop web1)"
+```
+
+Inside, `PS1` and `MC_CONTAINER` are exported, so scripts can tell where they are. In the menu:
+Containers -> a running container -> **Enter it (interactive shell)**; after leaving, the container is
+still listed as RUNNING and you can enter again, stop it or remove it. Create offers to enter a
+container right after it starts.
 
 ## Ship: one file in, one file out
 

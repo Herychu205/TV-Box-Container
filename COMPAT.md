@@ -26,6 +26,7 @@ with the command used to check it. If a mandatory row fails, `minicontainer chec
 | `--verify=KEY` / `pull --sig=KEY` | `openssl` on the host, plus a **pure Ed25519** minisign signature (algorithm `Ed`); the newer prehashed `ED` mode (Ed25519ph + BLAKE2b-512) is **not** accepted — sign with `build/sign-package.py` | `minicontainer pull alpine:3.19 --sig=key.pub` |
 | hardware watchdog | `/dev/watchdog` exposed by the board | `test -c /dev/watchdog` |
 | journald events | `/run/systemd/journal/socket` (optional) | `test -S /run/systemd/journal/socket` |
+| `shell` / `exec <id>` | a `/bin/sh` inside the image, and the container running | `minicontainer shell <id>` |
 | `service create` | systemd | `systemctl --version` |
 | OCI bundle | `ociVersion` subset, `process.args`, `env`, `cwd`, `mounts[]` | `minicontainer oci-run BUNDLE` |
 

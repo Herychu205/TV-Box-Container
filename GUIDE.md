@@ -374,6 +374,22 @@ có thể cấu hình container ngay với image đó.
 - `MC_CATALOG_URL=<url>`: lấy file JSON từ chỗ khác.
 - `MC_CATALOG_FILE=<path>`: dùng file local, không gọi mạng (dùng cho test).
 
+## 5.4b Vào trong container rồi ra ngoài (shell / enter)
+
+```bash
+sudo minicontainer shell web1            # prompt: mc(web1) / #  ; exit hoặc Ctrl-D để ra
+sudo minicontainer exec web1             # tương đương
+sudo minicontainer shell web1 /bin/sh -c 'ls /'   # một lệnh, không mở shell
+```
+
+- Vào bằng đúng namespace của container (pid/mnt/net/user…), nên `ps`, mạng, filesystem đều là của nó.
+- Prompt đổi thành `mc(<id>) …`; `PS1`, `MC_CONTAINER`, `MC_PROMPT` được export.
+- Ra bằng `exit`/Ctrl-D: container **vẫn chạy**, in `left <id> - it is still running`.
+- Ctrl-C trong shell chỉ ngắt lệnh bên trong (cha bỏ qua SIGINT/SIGQUIT).
+- Container đã dừng → báo `is not running - start it first`; image không có `/bin/sh` → báo rõ.
+- Menu: Containers → container RUNNING → **Enter it (interactive shell)**; ra ngoài có màn
+  `still RUNNING` (vào lại / để chạy / stop / remove). Create xong cũng hỏi "Enter it now".
+
 ## 5.5c Ship (menu → Ship)
 
 Ship chỉ làm một việc: **đóng gói thành một file** để bạn tự chuyển cho máy khác.
