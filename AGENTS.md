@@ -152,7 +152,13 @@ ssh root@<IP_BOX> 'cd /root && MC=/usr/local/bin/minicontainer ROOTFS=/opt/rootf
 - Image thiếu `/etc/resolv.conf` làm `socket.getfqdn()` của Python chặn ~5 s trước khi `listen`
   (`HTTPServer.server_bind`), dễ bị đọc nhầm là "container không chạy".
 
-## 5a-bis. v2.3.0 (2026-12-07)
+## 5a-bis. v2.3.1 / v2.3.0 (2026-12-07)
+
+- **v2.3.1** sửa "Enter it không vào": probe `/bin/sh` sai và thông báo "no longer running" sai
+  (`setns` làm mất đường dẫn host) — tìm bằng `build/ci-enter-repro.sh` chạy pty trên box, chỉ bật khi
+  `workflow_dispatch`. `Enter it` giờ `exec` thẳng `shell <id>`: ra bằng `exit` là về prompt của bạn,
+  container vẫn chạy, gõ `minicontainer` mở lại menu.
+
 
 - `shell <id>` / `exec <id>` vào trong container, prompt `mc(<id>)`, ra ngoài vẫn chạy; menu có
   **Enter it**; Create xong hỏi vào luôn. `test.sh` nhóm P4.8.

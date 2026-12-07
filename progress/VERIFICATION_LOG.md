@@ -2233,3 +2233,38 @@ soon as the detached container is up.
   `sha256sum -c SHA256SUMS.txt` OK.
 - Laptop: `minicontainer 2.3.0 (x86_64, musl, static)`, 288 7xx B, sha `b44f7550…`.
 - TV Box: the hardware job installed the aarch64 2.3.0 build and ran the full suite on it.
+
+## 2026-12-07 — 2.3.1: "Enter it" really enters (found with a pty repro on the box)
+
+Reported: in the `app - still RUNNING` screen, choosing *Enter it again* did nothing. Reproduced on the
+S905W with a dispatch-only CI step (`build/ci-enter-repro.sh`, drives the real menu through a pty and
+prints every frame). Two bugs, both in 2.3.0:
+
+1. `do_shell` refused to enter with "has no /bin/sh": the probe `access("/proc/<pid>/root/bin/sh")`
+   answers no on this box (`test -x` prints no for a symlink that `ls -l` shows fine), so the menu gave
+   up and redrew the same screen. It now **always tries** the shell and prints the hint only when the
+   exec really fails.
+2. After leaving, it printed "left <id> - it is no longer running" although the container was RUNNING:
+   `do_exec` setns()s into the container before forking, so the shell process ends up in the
+   container's mount namespace where `/run/minicontainer/<id>/pid` is unreachable. The init pid is now
+   remembered before entering and checked with `kill(pid, 0)`.
+
+The intermediate "still RUNNING / Enter it again" screen is gone: *Enter it* execs
+`minicontainer shell <id>`, the menu hands the terminal to the container, and `exit`/Ctrl-D returns to
+the user's own prompt with the container still running (`minicontainer` reopens the menu).
+
+Measured on the box (pty repro, two full passes):
+
+```
+=== first entry ===
+  entering repro51624 - type exit or Ctrl-D to come back here
+mc(repro51624) / # echo FIRST-MARKER        → FIRST-MARKER
+left repro51624 - it is still running  (stop: minicontainer stop repro51624)
+=== second entry (fresh menu) ===
+  entering repro51624 - type exit or Ctrl-D to come back here
+mc(repro51624) / # echo SECOND-MARKER       → SECOND-MARKER
+left repro51624 - it is still running
+```
+
+Release **v2.3.1** (CI green, 12 assets, `sha256sum -c` OK). Laptop x86_64 `cfde6665…`; the CI hardware
+job installed the aarch64 2.3.1 on the box and ran `test.sh` there: **198 PASS / 0 FAIL / 1 SKIP**.
