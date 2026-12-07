@@ -336,6 +336,7 @@ int do_shell(const char *id, char **cmd) {
      * say no on a box where the shell is perfectly runnable. Try anyway; the hint is
      * printed below only if the exec really fails. */
 
+    pid_t init_pid = pid;                 /* host pid of the container's init */
     printf("entering %s  (prompt: mc(%s) ...)\n", id, id);
     printf("  type `exit` or Ctrl-D to come back here - the container keeps running\n");
     fflush(stdout);
@@ -353,14 +354,9 @@ int do_shell(const char *id, char **cmd) {
     sigaction(SIGINT, &old_int, NULL);
     sigaction(SIGQUIT, &old_quit, NULL);
 
-    /* Still alive? Then the container survived the shell. */
-    int still = 0;
-    if (read_small(f, buf, sizeof buf) >= 0) {
-        pid = atoi(buf);
-        char ns[PATH_MAX];
-        snprintf(ns, sizeof ns, "/proc/%d/ns/pid", pid);
-        still = pid > 0 && access(ns, F_OK) == 0;
-    }
+    /* Still alive? kill(0) needs no path: after do_exec this process sits in the
+     * container's mount namespace, where /run/minicontainer does not exist. */
+    int still = init_pid > 0 && kill(init_pid, 0) == 0;
     if (rc != 0 && want_shell && !have_sh)
         fprintf(stderr,
                 "container '%s' has no /bin/sh, so there is no interactive shell.\n"
