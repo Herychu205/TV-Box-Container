@@ -134,6 +134,24 @@ JSON
     else
         bad "menu pty catalog" "rc=$rc"
     fi
+    # 9b. enter/leave flow: a RUNNING container must offer the interactive shell
+    st="$tmp/state/running1"; mkdir -p "$st"
+    sleep 600 &
+    squatter=$!
+    printf 'rootfs=/tmp/not-real\nimage=alpine-3.19\nnet=host\n' >"$st/config"
+    printf '%s\n' "$squatter" >"$st/pid"
+    ( sleep 1; printf '1'; sleep 0.6; printf '\r'; sleep 0.6; printf '\r'; sleep 0.8
+      printf 'q'; sleep 0.4; printf 'q'; sleep 0.4; printf 'q'; sleep 0.4 ) \
+        | timeout 30 script -qec "MC_STATE_BASE=$tmp/state $MC menu" /dev/null >"$tmp/tui5" 2>&1
+    rc=$?
+    kill "$squatter" 2>/dev/null
+    if [ $rc -eq 0 ] && grep -aq "Enter it (interactive shell)" "$tmp/tui5" \
+        && grep -aq "Actions  -  running1  (RUNNING)" "$tmp/tui5"; then
+        ok "menu (pty): a running container offers 'Enter it (interactive shell)'"
+    else
+        bad "menu pty enter" "rc=$rc"
+    fi
+
     # 10. Ship is the "one file" screen: pack / pack for another arch / unpack / what is inside
     ( sleep 1; printf '7'; sleep 0.8; printf 'q'; sleep 0.5; printf 'q'; sleep 0.5 ) \
         | timeout 30 script -qec "$MC menu" /dev/null >"$tmp/tui4" 2>&1

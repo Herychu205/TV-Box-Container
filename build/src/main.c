@@ -218,10 +218,17 @@ int main(int argc, char **argv) {
         fprintf(stderr, "Usage: %s cp <id>:<path> <path>  |  cp <path> <id>:<path>\n", argv[0]);
         return 1;
     }
+    if (argc >= 3 && (strcmp(argv[1], "shell") == 0 || strcmp(argv[1], "enter") == 0)) {
+        /* shell <id> [cmd...] - interactive, or one command inside */
+        char **c = (argc > 3) ? &argv[3] : NULL;
+        return do_shell(argv[2], c);
+    }
     if (argc >= 4 && strcmp(argv[1], "exec") == 0)
         return do_exec(argv[2], &argv[3]);
-    if (argc == 3 && strcmp(argv[1], "exec") == 0) {
-        fprintf(stderr, "Usage: %s exec <id> <cmd> [args...]\n", argv[0]);
+    if (argc == 3 && strcmp(argv[1], "exec") == 0)
+        return do_shell(argv[2], NULL);        /* exec <id> = go inside */
+    if (argc == 2 && (strcmp(argv[1], "shell") == 0 || strcmp(argv[1], "enter") == 0)) {
+        fprintf(stderr, "Usage: %s shell <id> [command...]   (interactive shell inside)\n", argv[0]);
         return 1;
     }
     if (argc >= 3 && strcmp(argv[1], "service") == 0 && strcmp(argv[2], "gc") == 0)

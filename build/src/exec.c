@@ -294,3 +294,82 @@ int do_exec(const char *id, char **cmd) {
         ;
     return WIFEXITED(status) ? WEXITSTATUS(status) : EXIT_SIGNAL_BASE + WTERMSIG(status);
 }
+
+/* Enter a container's shell the way `conda activate` enters an environment:
+ * the prompt says where you are, and leaving the shell does NOT stop the
+ * container - you are back outside, the container keeps running. */
+int do_shell(const char *id, char **cmd) {
+    if (!valid_name(id)) { fprintf(stderr, "invalid container id\n"); return 1; }
+
+    char dir[BUF_SIZE_LARGE], f[PATH_MAX + BUF_SIZE_SMALL], buf[BUF_SIZE_SMALL];
+    snprintf(dir, sizeof dir, STATE_BASE "/%s", id);
+    snprintf(f, sizeof f, "%s/pid", dir);
+    if (read_small(f, buf, sizeof buf) < 0) {
+        fprintf(stderr, "no container '%s'\n", id);
+        return 1;
+    }
+    pid_t pid = atoi(buf);
+    snprintf(f, sizeof f, "/proc/%d/ns/pid", pid);
+    if (pid <= 0 || access(f, F_OK) != 0) {
+        fprintf(stderr, "container '%s' is not running - start it first:\n"
+                        "  minicontainer start %s\n", id, id);
+        return 1;
+    }
+
+    /* Is there a shell in there? Say so instead of an obscure execvp error. */
+    char rootp[BUF_SIZE_SMALL], shp[PATH_MAX];
+    snprintf(rootp, sizeof rootp, "/proc/%d/root", pid);
+    snprintf(shp, sizeof shp, "%s/bin/sh", rootp);
+    int have_sh = access(shp, X_OK) == 0;
+
+    char ps1[BUF_SIZE_MEDIUM];
+    snprintf(ps1, sizeof ps1, "mc(%s) \\w # ", id);
+    setenv("PS1", ps1, 1);
+    setenv("MC_CONTAINER", id, 1);
+    setenv("MC_PROMPT", ps1, 1);
+
+    static char *sh_argv[] = { "/bin/sh", "-i", NULL };
+    char **argv = cmd;
+    if (!argv || !argv[0]) {
+        if (!have_sh) {
+            fprintf(stderr,
+                    "container '%s' has no /bin/sh, so there is no interactive shell.\n"
+                    "  Run a command instead:  minicontainer exec %s <command> [args...]\n",
+                    id, id);
+            return 1;
+        }
+        argv = sh_argv;
+    }
+
+    printf("entering %s  (prompt: mc(%s) ...)\n", id, id);
+    printf("  type `exit` or Ctrl-D to come back here - the container keeps running\n");
+    fflush(stdout);
+
+    /* Ctrl-C inside the shell must interrupt the container command, not us:
+     * the parent and the child share the process group. */
+    struct sigaction ign, old_int, old_quit;
+    memset(&ign, 0, sizeof ign);
+    ign.sa_handler = SIG_IGN;
+    sigaction(SIGINT, &ign, &old_int);
+    sigaction(SIGQUIT, &ign, &old_quit);
+
+    int rc = do_exec(id, argv);
+
+    sigaction(SIGINT, &old_int, NULL);
+    sigaction(SIGQUIT, &old_quit, NULL);
+
+    /* Still alive? Then the container survived the shell. */
+    int still = 0;
+    if (read_small(f, buf, sizeof buf) >= 0) {
+        pid = atoi(buf);
+        char ns[PATH_MAX];
+        snprintf(ns, sizeof ns, "/proc/%d/ns/pid", pid);
+        still = pid > 0 && access(ns, F_OK) == 0;
+    }
+    if (still)
+        printf("left %s - it is still running  (stop: minicontainer stop %s)\n", id, id);
+    else
+        printf("left %s - it is no longer running\n", id);
+    fflush(stdout);
+    return rc;
+}

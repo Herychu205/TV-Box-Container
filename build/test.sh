@@ -645,6 +645,17 @@ t "P4.7 ship: unpack puts the image back on this machine" sh -c "rm -rf $SH/imag
 t "P4.7 ship: a truncated file is rejected, nothing installed" sh -c "head -c 4096 $SH/s.tar.gz > $SH/bad.tar.gz && ! MC_IMG_BASE=$SH $MC import $SH/bad.tar.gz >/dev/null 2>&1 && [ -s $SH/images/$SIMG/meta ]"
 rm -rf $SH
 
+echo "=== P4.8: enter a container and come back out ==="
+SHID=sh$$; $MC run -d --name $SHID --rootfs $BR /bin/sleep 300 >/dev/null 2>&1
+sleep 1
+t "P4.8 shell: piped commands run inside the container" sh -c "printf 'echo inside-\\$MC_CONTAINER\\nexit\\n' | $MC shell $SHID | grep -qx inside-$SHID"
+t "P4.8 shell: leaving it keeps the container running" sh -c "printf 'exit\\n' | $MC shell $SHID >/dev/null 2>&1; $MC ps | grep -q $SHID"
+t "P4.8 shell: the prompt names the container (PS1 is set)" sh -c "printf 'echo [\\$PS1]\\nexit\\n' | $MC shell $SHID | grep -q 'mc($SHID)'"
+t "P4.8 exec <id> with no command goes into the shell" sh -c "printf 'echo vi-\\$MC_CONTAINER\\nexit\\n' | $MC exec $SHID | grep -qx vi-$SHID"
+t "P4.8 shell: extra arguments run that command instead" sh -c "$MC shell $SHID /bin/echo one-shot-ok | grep -qx one-shot-ok"
+t "P4.8 shell: a stopped container is refused with a hint" sh -c "$MC stop $SHID >/dev/null 2>&1; $MC shell $SHID </dev/null 2>&1 | grep -q 'is not running'"
+$MC rm -f $SHID >/dev/null 2>&1
+
 echo "=== leak ==="
 t "mount leak = 0" sh -c "! mount | grep -Fq '$BR/' && ! mount | grep -Fq '$ALP/'"
 echo "=== T7 latency (assert <500ms) ==="

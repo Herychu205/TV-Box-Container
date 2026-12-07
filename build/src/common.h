@@ -24,7 +24,7 @@
 #include <linux/seccomp.h>
 
 #define STACK_SIZE (1024 * 1024)
-#define MC_VERSION "2.2.0"
+#define MC_VERSION "2.3.0"
 
 /* Compile-time target arch/libc — used by `--version`, `check`, `sdk pack` and
  * the rootfs arch guard in run.c. Keep in sync with generate_seccomp.py. */
@@ -268,6 +268,7 @@ int layer_apply(const char *blob, const char *rootfs);
 /* P2: distribution-spec registry client (pull <image> from a registry). */
 int do_pull_registry(const char *ref, const char *platform);
 int do_exec(const char *id, char **cmd);
+int do_shell(const char *id, char **cmd);
 int state_relationship_valid(const char *cgdir, int pid);
 
 /* P0.2: json-file log driver (1 object/line, rotate 2 x 1 MB). */

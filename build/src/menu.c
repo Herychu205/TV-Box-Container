@@ -552,6 +552,8 @@ static void ui_text_page(const char *title, const char *const *lines, int n) {
 
 static void ui_act_create(struct ui_cfg *c);
 static void ui_act_run_saved(struct ui_cfg *c);
+static int ui_container_alive(const char *id);
+static void ui_enter_container(const char *id);
 static void ui_act_images(struct ui_cfg *c);
 static void ui_act_doctor(struct ui_cfg *c);
 
@@ -681,14 +683,15 @@ static void ui_container_details(const char *id, struct ui_cfg *c) {
 
     /* Actions that make sense for the current state. */
     enum { OP_LOGS, OP_STATS, OP_INSPECT, OP_START, OP_STOP, OP_RESTART, OP_RM, OP_SH, OP_CP };
+    enum { ENT_LOGS, ENT_STATS, ENT_INSPECT, ENT_START, ENT_STOP, ENT_RESTART, ENT_RM, ENT_ENTER, ENT_CP };
     static const char *const all_label[] = {
         "Logs (tail 50)", "Stats", "Inspect (raw)", "Start", "Stop", "Restart",
-        "Remove", "Open a shell (exec /bin/sh)", "Copy a file out",
+        "Remove", "Enter it (interactive shell)", "Copy a file out",
     };
     static const char *const all_help[] = {
         "logs --tail=50 <id>", "memory/CPU/PID now", "the full saved config, as the CLI prints it",
         "start from the saved config", "SIGTERM, then SIGKILL after the timeout",
-        "stop then start", "rm -f <id>", "exec <id> /bin/sh - the image needs a shell",
+        "stop then start", "rm -f <id>", "type exit or Ctrl-D to come back - it keeps running",
         "cp <id>:<path> <local path>",
     };
     int running = !strcmp(v_state, "RUNNING");
@@ -722,7 +725,7 @@ static void ui_container_details(const char *id, struct ui_cfg *c) {
     case OP_STOP: a[m++] = (char *)"stop"; a[m++] = (char *)id; break;
     case OP_RESTART: a[m++] = (char *)"restart"; a[m++] = (char *)id; break;
     case OP_RM: a[m++] = (char *)"rm"; a[m++] = (char *)"-f"; a[m++] = (char *)id; break;
-    case OP_SH: a[m++] = (char *)"exec"; a[m++] = (char *)id; a[m++] = (char *)"/bin/sh"; break;
+    case OP_SH: ui_enter_container(id); return;
     case OP_CP: {
         if (ui_ask("path inside the container", inside, inside, sizeof inside) < 0) return;
         if (ui_ask("path on this machine", out, out, sizeof out) < 0) return;
@@ -787,6 +790,21 @@ static void ui_act_create(struct ui_cfg *c) {
     *c = f;
     ui_cfg_save(c);
     ui_run(a);
+    /* Created and running? Offer to go inside, the way `conda create -n x` then
+     * `conda activate x` would. Leaving the shell keeps it running. */
+    if (f.detach && ui_container_alive(f.name)) {
+        char status2[64];
+        ui_status(status2, sizeof status2);
+        char title[160];
+        snprintf(title, sizeof title, "%s is running", f.name);
+        static const char *const opts[] = {
+            "Enter it now (interactive shell)",
+            "Leave it running and go back to the menu",
+        };
+        int sel = 0;
+        if (ui_menu(title, opts, NULL, 2, &sel, UI_KEYS, status2) == 0)
+            ui_enter_container(f.name);
+    }
 }
 
 /* Run the saved settings, showing exactly what will be used first. */
@@ -829,6 +847,69 @@ static void ui_act_settings(struct ui_cfg *c) {
         return;
     c->detach = atoi(detach) != 0;
     if (ui_cfg_save(c) != 0) fprintf(stderr, "  cannot write %s: %s\n", ui_conf_path(), strerror(errno));
+}
+
+
+/* --- enter / leave a container (the `conda activate` half of the flow) --- */
+static int ui_container_alive(const char *id) {
+    char f[PATH_MAX], buf[64];
+    snprintf(f, sizeof f, "%s/%s/pid", ui_state_base(), id);
+    if (read_small(f, buf, sizeof buf) < 0) return 0;
+    pid_t pid = (pid_t)atoi(buf);
+    if (pid <= 0 || kill(pid, 0) != 0) return 0;
+    snprintf(f, sizeof f, "/proc/%d/ns/pid", (int)pid);
+    return access(f, F_OK) == 0;
+}
+
+/* Open a shell inside the container at the real terminal, then ask what next.
+ * Leaving the shell never stops the container: you are outside again. */
+static void ui_enter_container(const char *id) {
+    char status[64];
+    for (;;) {
+        char *a[] = { (char *)ui_self(), (char *)"shell", (char *)id, NULL };
+        ui_restore();
+        printf("\n  entering %s  (type exit or Ctrl-D to leave)\n\n", id);
+        fflush(stdout);
+        int rc = 1;
+        pid_t p = fork();
+        if (p == 0) { execv(a[0], a); _exit(127); }
+        if (p > 0) { int st = 0; while (waitpid(p, &st, 0) < 0 && errno == EINTR) {} rc = WIFEXITED(st) ? WEXITSTATUS(st) : 1; }
+        if (ui_begin() != 0) return;
+
+        int alive = ui_container_alive(id);
+        ui_status(status, sizeof status);
+        static const char *const opts_alive[] = {
+            "Enter it again", "Leave it running (back to the menu)",
+            "Stop the container", "Remove the container",
+        };
+        static const char *const opts_dead[] = { "Back to the menu", "Remove it" };
+        char title[128];
+        snprintf(title, sizeof title, "%s", id);
+        char *rows_alive[4], *rows_dead[2];
+        snprintf(title, sizeof title, "%s  -  %s", id, alive ? "still RUNNING" : "no longer running");
+        rows_alive[0] = (char *)opts_alive[0];
+        rows_alive[1] = (char *)opts_alive[1];
+        rows_alive[2] = (char *)opts_alive[2];
+        rows_alive[3] = (char *)opts_alive[3];
+        rows_dead[0] = (char *)opts_dead[0];
+        rows_dead[1] = (char *)opts_dead[1];
+        int sel = 0;
+        int r = ui_menu(title,
+                        (const char *const *)(alive ? rows_alive : rows_dead),
+                        NULL, alive ? 4 : 2, &sel, UI_KEYS, status);
+        if (r < 0) return;
+        if (alive) {
+            if (r == 0) continue;                       /* enter again */
+            if (r == 1) return;                        /* leave it running */
+            if (r == 2) { ui_run_simple("stop", id, NULL, NULL, NULL); return; }
+            if (r == 3) { ui_run_simple("rm", "-f", id, NULL, NULL); return; }
+        } else {
+            if (r == 0) return;
+            if (r == 1) { ui_run_simple("rm", "-f", id, NULL, NULL); return; }
+        }
+        (void)rc;
+        return;
+    }
 }
 
 /* ---- catalog: a JSON list of ready images, fetched once and cached ---- */
@@ -1520,13 +1601,16 @@ static void ui_act_help(void) {
                          "   Images and Doctor instead of opening an empty action menu.",
                          "   Pick a container to see its saved config (image, network, ip,",
                          "   ram, cpu, pids, restart, hostname), then Actions: logs, stats,",
-                         "   inspect, start/stop/restart, remove, exec a shell, copy a file.",
+                         "   inspect, start/stop/restart, remove, Enter it (a shell inside),",
+                         "   copy a file. Enter gives a prompt like `mc(name) / #`; leaving",
+                         "   it with exit or Ctrl-D does NOT stop the container.",
                          "   Only the actions that apply to its state are listed.",
                          "",
                          "2  Create a container",
                          "   one form: image, name, ram, cpu, network, ports, volume,",
                          "   command, detach. left/right changes, enter edits, then Create",
-                         "   runs exactly that (and saves it as the new defaults).",
+                         "   runs exactly that (and saves it as the new defaults). When it",
+                         "   runs you are asked whether to enter it right away.",
                          "",
                          "3  Run (saved settings)",
                          "   runs the saved defaults again without asking anything.",
