@@ -9,6 +9,10 @@ $MC run -d --name "$ID" --image "$IMG" /bin/sh -c 'while :; do sleep 1; done' >/
     echo "cannot start $ID (image $IMG missing?)"; exit 1; }
 sleep 2
 echo "=== container ==="; $MC ps | head -3
+P=$(cat /run/minicontainer/$ID/pid 2>/dev/null)
+echo "=== /proc/$P/root/bin ==="
+ls -l "/proc/$P/root/bin/sh" 2>&1 | head -2
+[ -x "/proc/$P/root/bin/sh" ] && echo "test -x: yes" || echo "test -x: no"
 ( sleep 1.5
   printf '1'; sleep 0.8        # Containers
   printf '\r'; sleep 0.8       # the container

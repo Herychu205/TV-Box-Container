@@ -330,16 +330,11 @@ int do_shell(const char *id, char **cmd) {
 
     static char *sh_argv[] = { "/bin/sh", "-i", NULL };
     char **argv = cmd;
-    if (!argv || !argv[0]) {
-        if (!have_sh) {
-            fprintf(stderr,
-                    "container '%s' has no /bin/sh, so there is no interactive shell.\n"
-                    "  Run a command instead:  minicontainer exec %s <command> [args...]\n",
-                    id, id);
-            return 1;
-        }
-        argv = sh_argv;
-    }
+    int want_shell = (!argv || !argv[0]);
+    if (want_shell) argv = sh_argv;
+    /* have_sh is only a hint: the access() check goes through /proc/<pid>/root and can
+     * say no on a box where the shell is perfectly runnable. Try anyway; the hint is
+     * printed below only if the exec really fails. */
 
     printf("entering %s  (prompt: mc(%s) ...)\n", id, id);
     printf("  type `exit` or Ctrl-D to come back here - the container keeps running\n");
@@ -366,6 +361,11 @@ int do_shell(const char *id, char **cmd) {
         snprintf(ns, sizeof ns, "/proc/%d/ns/pid", pid);
         still = pid > 0 && access(ns, F_OK) == 0;
     }
+    if (rc != 0 && want_shell && !have_sh)
+        fprintf(stderr,
+                "container '%s' has no /bin/sh, so there is no interactive shell.\n"
+                "  Run a command instead:  minicontainer exec %s <command> [args...]\n",
+                id, id);
     if (still)
         printf("left %s - it is still running  (stop: minicontainer stop %s)\n", id, id);
     else
