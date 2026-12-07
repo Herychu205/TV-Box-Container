@@ -14,8 +14,10 @@ All measured numbers refer to the environment recorded in
   (`PS1`, `MC_CONTAINER`, `MC_PROMPT` được export), banner nói rõ "exit / Ctrl-D để quay ra, container
   vẫn chạy"; khi ra, in `left <id> - it is still running (stop: minicontainer stop <id>)`.
   Ctrl-C trong shell chỉ ngắt lệnh trong container (SIGINT/SIGQUIT được bỏ qua ở tiến trình cha).
-- **Menu → Containers → Enter it (interactive shell)**: vào bằng menu, ra bằng `exit`; sau khi ra có
-  màn `still RUNNING` với 4 lựa chọn: vào lại / để nó chạy và về menu / stop / remove.
+- **Menu → Containers → Enter it (interactive shell)**: menu **trao hẳn terminal** cho container
+  (`exec` chính binary với `shell <id>`), nên khi bạn `exit`/Ctrl-D là về thẳng prompt của máy, container
+  vẫn chạy; gõ `minicontainer` lại để mở menu. Không còn màn trung gian "Enter it again" hay tiến trình
+  con nửa sống.
 - **Create chạy xong thì hỏi ngay**: container detach vừa tạo mà đang chạy → menu `Enter it now` /
   `Leave it running`. Đây là flow kiểu `conda create` → `conda activate`.
 - Container không có `/bin/sh` được báo rõ ("has no /bin/sh, run a command instead"). Container đã
