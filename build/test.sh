@@ -650,7 +650,7 @@ SHID=sh$$; $MC run -d --name $SHID --rootfs $BR /bin/sh -c 'while :; do sleep 1;
 for i in 1 2 3 4 5 6 7 8 9 10; do $MC ps 2>/dev/null | grep -q "$SHID *RUNNING" && break; sleep 0.3; done
 sleep 0.5
 t "P4.8 shell: a piped command runs inside the container" sh -c "printf 'echo piped-ok\\nexit\\n' | $MC shell $SHID | grep -q piped-ok"
-t "P4.8 shell: MC_CONTAINER names the container inside" sh -c "$MC shell $SHID /bin/sh -c 'echo v=\\$MC_CONTAINER' | grep -q v=$SHID"
+t "P4.8 shell: MC_CONTAINER names the container inside" sh -c "$MC shell $SHID /bin/sh -c 'echo v=\$MC_CONTAINER' >/tmp/mcenv.log 2>&1; sed 's/^/      got: /' /tmp/mcenv.log; grep -q v=$SHID /tmp/mcenv.log"
 t "P4.8 shell: leaving it keeps the container running" sh -c "printf 'exit\\n' | $MC shell $SHID >/dev/null 2>&1; $MC ps | grep -q $SHID"
 t "P4.8 shell: PS1 inside names the container" sh -c "$MC shell $SHID /bin/sh -c 'echo P=\$PS1' | grep -q 'P=mc($SHID)'"
 t "P4.8 exec <id> with no command goes into the shell" sh -c "printf 'echo vi-ok\\nexit\\n' | $MC exec $SHID | grep -q vi-ok"
