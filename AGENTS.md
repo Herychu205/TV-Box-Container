@@ -152,6 +152,13 @@ ssh root@<IP_BOX> 'cd /root && MC=/usr/local/bin/minicontainer ROOTFS=/opt/rootf
 - Image thiếu `/etc/resolv.conf` làm `socket.getfqdn()` của Python chặn ~5 s trước khi `listen`
   (`HTTPServer.server_bind`), dễ bị đọc nhầm là "container không chạy".
 
+## 5a-bis. v2.3.0 (2026-12-07)
+
+- `shell <id>` / `exec <id>` vào trong container, prompt `mc(<id>)`, ra ngoài vẫn chạy; menu có
+  **Enter it**; Create xong hỏi vào luôn. `test.sh` nhóm P4.8.
+- Box chạy 2.3.0 do job `hardware-test` cài từ artifact của chính commit đó (job giờ `needs: build`);
+  laptop cài từ asset release. `test.sh` trên box: **198/0/1**.
+
 ## 5a. v2.2.0 đã release (2026-12-07)
 
 - `main` có 6 commit mới, tag **v2.2.0**, release 8 asset (4 binary musl + 5 script + SHA256SUMS);

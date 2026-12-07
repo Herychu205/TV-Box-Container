@@ -2195,3 +2195,41 @@ clean-up (they were 4 skips before that fallback).
 
 - The menu catalog now fetches `catalog/apps.json` straight from `main` and lists all 12 apps
   (measured on the laptop after the push).
+
+## 2026-12-07 (later) — v2.3.0: enter a container and come back out
+
+New flow (the `conda activate` idea): `shell <id>` / `exec <id>` opens a shell inside the container
+with `PS1='mc(<id>) \w # '`, `MC_CONTAINER` and `MC_PROMPT` exported; leaving with `exit`/Ctrl-D
+prints `left <id> - it is still running` and never stops the container. SIGINT/SIGQUIT are ignored in
+the parent so Ctrl-C interrupts only the work inside. Clear messages when the container is stopped or
+the image has no `/bin/sh`.
+
+Menu: Containers -> RUNNING container -> **Enter it (interactive shell)**; after leaving, a
+"still RUNNING" screen offers enter again / leave it / stop / remove. Create asks "Enter it now" as
+soon as the detached container is up.
+
+### Tests
+
+| where | result |
+|---|---|
+| `test.sh` P4.8 on the box (CI hardware job) | **198 PASS / 0 FAIL / 1 SKIP / 199** |
+| `smoke-ui.sh` (new pty case for the Actions entry) | 13 / 0 |
+| `smoke-sdk.sh`, `smoke-docker.sh` | 11/0, 23/0 |
+
+### Two CI problems found while releasing 2.3.0
+
+1. The self-hosted `hardware-test` job ran whatever `/usr/local/bin/minicontainer` happened to be
+   installed (a 2.2.0 release), so the new `shell` cases failed with `execvp: No such file or
+   directory` (the unknown word fell through to `run`). The job now `needs: build`, downloads the
+   `minicontainer-linux-aarch64` artifact and installs it before running - CI then also leaves the
+   box on the version it just verified.
+2. `test.sh` quoting: `\\$VAR` inside `sh -c "..."` is expanded by the test shell, so the check
+   compared `v=` with `v=<id>`; one backslash is correct, and the PS1 check now prints `P=$PS1` from
+   inside the container instead of matching the banner.
+
+### Release
+
+- Tag **v2.3.0** (re-pointed at the final commit), release published by CI with the same 12 assets;
+  `sha256sum -c SHA256SUMS.txt` OK.
+- Laptop: `minicontainer 2.3.0 (x86_64, musl, static)`, 288 7xx B, sha `b44f7550…`.
+- TV Box: the hardware job installed the aarch64 2.3.0 build and ran the full suite on it.
