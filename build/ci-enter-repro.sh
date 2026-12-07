@@ -20,11 +20,13 @@ ls -l "/proc/$P/root/bin/sh" 2>&1 | head -2
   printf '7'; sleep 1.5        # Enter it (interactive shell)
   printf 'echo FIRST-MARKER\r'; sleep 0.8
   printf 'exit\r'; sleep 1.5   # back to "still RUNNING"
+  $MC ps | head -3 >>/tmp/repro-ps.txt 2>&1
   printf '1'; sleep 2.5        # Enter it again
   printf 'echo SECOND-MARKER\r'; sleep 0.8
   printf 'exit\r'; sleep 1.5
   printf '2'; sleep 0.8        # leave it running
   printf 'q'; sleep 0.5; printf 'q'; sleep 0.5; printf 'q'; sleep 0.5
 ) | timeout 90 script -qec "$MC menu" /dev/null 2>&1 | tr -d '\r'
+echo "=== after first exit (from inside the pty) ==="; cat /tmp/repro-ps.txt 2>/dev/null | head -4
 echo "=== after: container state ==="; $MC ps | head -3
 $MC rm -f "$ID" >/dev/null 2>&1
