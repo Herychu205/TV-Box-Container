@@ -103,6 +103,13 @@ jobs:
           minicontainer --version
           bash build/test.sh
 
+      # workflow_dispatch only: pty run of the menu "Enter it -> exit -> Enter it again" flow
+      - name: Menu enter/leave pty reproduction (dispatch only)
+        if: github.event_name == 'workflow_dispatch'
+        run: |
+          export PATH=/usr/local/bin:$PATH
+          MC=/usr/local/bin/minicontainer IMAGE=alpine-3.19 sh build/ci-enter-repro.sh
+
       # Lop --device/file-bind/facade can root + /dev thuc. Case nao thieu
       # (khong co event0, khong co image) tu SKIP chu khong FAIL oan.
       - name: Chay test-compat.sh tren TV Box (--device/file bind/facade)
