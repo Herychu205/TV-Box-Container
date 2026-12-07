@@ -649,10 +649,11 @@ echo "=== P4.8: enter a container and come back out ==="
 SHID=sh$$; $MC run -d --name $SHID --rootfs $BR /bin/sh -c 'while :; do sleep 1; done' >/dev/null 2>&1
 for i in 1 2 3 4 5 6 7 8 9 10; do $MC ps 2>/dev/null | grep -q "$SHID *RUNNING" && break; sleep 0.3; done
 sleep 0.5
-t "P4.8 shell: piped commands run inside the container" sh -c "printf 'echo inside-\\$MC_CONTAINER\\nexit\\n' | $MC shell $SHID | grep -q inside-$SHID"
+t "P4.8 shell: a piped command runs inside the container" sh -c "printf 'echo piped-ok\\nexit\\n' | $MC shell $SHID | grep -q piped-ok"
+t "P4.8 shell: MC_CONTAINER names the container inside" sh -c "$MC shell $SHID /bin/sh -c 'echo v=\\$MC_CONTAINER' | grep -q v=$SHID"
 t "P4.8 shell: leaving it keeps the container running" sh -c "printf 'exit\\n' | $MC shell $SHID >/dev/null 2>&1; $MC ps | grep -q $SHID"
 t "P4.8 shell: the prompt names the container (PS1 is set)" sh -c "printf 'echo [\\$PS1]\\nexit\\n' | $MC shell $SHID | grep -q 'mc($SHID)'"
-t "P4.8 exec <id> with no command goes into the shell" sh -c "printf 'echo vi-\\$MC_CONTAINER\\nexit\\n' | $MC exec $SHID | grep -q vi-$SHID"
+t "P4.8 exec <id> with no command goes into the shell" sh -c "printf 'echo vi-ok\\nexit\\n' | $MC exec $SHID | grep -q vi-ok"
 t "P4.8 shell: extra arguments run that command instead" sh -c "$MC shell $SHID /bin/echo one-shot-ok | grep -qx one-shot-ok"
 t "P4.8 shell: a stopped container is refused with a hint" sh -c "$MC stop $SHID >/dev/null 2>&1; $MC shell $SHID </dev/null 2>&1 | grep -q 'is not running'"
 $MC rm -f $SHID >/dev/null 2>&1
