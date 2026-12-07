@@ -3,6 +3,35 @@
 All measured numbers refer to the environment recorded in
 [progress/VERIFICATION_LOG.md](progress/VERIFICATION_LOG.md). Hardware-only claims are marked.
 
+## 2.3.1 — 2026-12-07
+
+Sửa lỗi "bấm Enter it không vào" do chính bản 2.3.0 gây ra, tìm bằng pty repro chạy trên box.
+
+### Fixed
+
+- **"has no /bin/sh" sai**: kiểm tra `access("/proc/<pid>/root/bin/sh")` trả "không" trên box dù
+  image chạy `/bin/sh`; menu từ chối vào rồi vẽ lại màn "still RUNNING" (đúng triệu chứng "Enter it
+  again không vào"). Giờ **luôn thử** mở shell, chỉ in gợi ý khi exec thật sự hỏng.
+- **"left … no longer running" sai**: sau `setns`, tiến trình shell nằm trong mount namespace của
+  container nên không đọc được `/run/minicontainer/<id>/pid`; giờ lấy pid init trước khi vào và kiểm
+  bằng `kill(pid, 0)`.
+- **Bỏ màn trung gian "still RUNNING"**: `Enter it` giờ `exec` thẳng `minicontainer shell <id>` — menu
+  trao terminal cho container; `exit`/Ctrl-D về prompt của bạn, container vẫn chạy, gõ `minicontainer`
+  là mở lại menu.
+
+### Verified on the box (pty repro, dispatch-only CI step)
+
+```
+=== first entry ===
+  entering repro51624 - type exit or Ctrl-D to come back here
+mc(repro51624) / # echo FIRST-MARKER        → FIRST-MARKER
+left repro51624 - it is still running
+=== second entry (fresh menu) ===
+  entering repro51624 - type exit or Ctrl-D to come back here
+mc(repro51624) / # echo SECOND-MARKER       → SECOND-MARKER
+left repro51624 - it is still running
+```
+
 ## 2.3.0 — 2026-12-07
 
 Đi vào trong container như `conda activate`, và bước ra mà container vẫn chạy.
