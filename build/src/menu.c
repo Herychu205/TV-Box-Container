@@ -375,9 +375,13 @@ static const char *ui_self(void) {
  * cancels the edit, and arrow keys do not end up inside the value (in canonical
  * mode they used to be stored as literal ^[[A, and an Esc became ^[). */
 static int ui_ask(const char *prompt, const char *def, char *out, size_t n) {
+    /* 'def' may point at 'out' (callers do ui_ask(p, buf, buf, n)); copy it first so
+     * the write back at the end cannot alias. */
+    char defbuf[UI_LINE];
+    snprintf(defbuf, sizeof defbuf, "%s", def ? def : "");
+    def = defbuf;
     ui_restore();
-    printf("\n  %s%s%s%s: ", prompt, def && *def ? " [" : "", def && *def ? def : "",
-           def && *def ? "]" : "");
+    printf("\n  %s%s%s%s: ", prompt, *def ? " [" : "", def, *def ? "]" : "");
     fflush(stdout);
     char buf[UI_LINE];
     size_t l = 0;
@@ -422,10 +426,7 @@ static int ui_ask(const char *prompt, const char *def, char *out, size_t n) {
         }
     }
     if (raw_ok) tcsetattr(STDIN_FILENO, TCSAFLUSH, &old);   /* drops any ESC tail */
-    if (rc == 0) {
-        if (l == 0 && def) snprintf(out, n, "%s", def);
-        else snprintf(out, n, "%s", buf);
-    }
+    if (rc == 0) snprintf(out, n, "%s", l == 0 ? def : buf);
     if (ui_begin() != 0) return -1;
     return rc;
 }
@@ -1611,11 +1612,14 @@ static void ui_act_run_saved(struct ui_cfg *c) {
         return;
     }
     if (ui_quick_confirm(c) < 0) return;
+    /* The saved Settings carry no command, so a bare run would exit at once (the
+     * image's default shell reads EOF). Hold it open and land inside, exactly like
+     * Create with an empty command. */
     char *a[24];
     int n = 0;
     a[n++] = (char *)ui_self();
     a[n++] = (char *)"run";
-    if (c->detach) a[n++] = (char *)"-d";
+    a[n++] = (char *)"-d";
     a[n++] = (char *)"--name";  a[n++] = c->name;
     a[n++] = (char *)"--image"; a[n++] = c->image;
     a[n++] = (char *)"--ram";   a[n++] = c->ram;
@@ -1623,8 +1627,30 @@ static void ui_act_run_saved(struct ui_cfg *c) {
     a[n++] = (char *)"--net";   a[n++] = c->net;
     if (c->ports[0]) { a[n++] = (char *)"--publish"; a[n++] = c->ports; }
     if (c->volume[0]) { a[n++] = (char *)"-v"; a[n++] = c->volume; }
+    a[n++] = (char *)"/bin/sh";
+    a[n++] = (char *)"-c";
+    a[n++] = (char *)"while :; do sleep 3600; done";
     a[n] = NULL;
-    ui_run(a);
+
+    char out[256] = "";
+    int rc = ui_run_capture(a, out, sizeof out, 0);
+    if (rc != 0) { ui_pause(); return; }        /* run already said why */
+    char actual[64] = "";
+    ui_last_line(out, actual, sizeof actual);
+    if (!actual[0]) snprintf(actual, sizeof actual, "%s", c->name);
+    char note[200] = "";
+    if (strcmp(actual, c->name) != 0)
+        snprintf(note, sizeof note, "'%s' was already taken, so the runtime named it '%s'",
+                 c->name, actual);
+    for (int i = 0; i < 12 && !ui_container_alive(actual); i++) usleep(150 * 1000);
+    if (!ui_container_alive(actual)) {
+        ui_restore();
+        printf("\n  %s exited right after it started - nothing to enter.\n\n", actual);
+        fflush(stdout);
+        ui_pause();
+        return;
+    }
+    ui_enter_container(actual, note[0] ? note : NULL);
 }
 
 static void ui_act_settings(struct ui_cfg *c) {
@@ -2282,7 +2308,9 @@ static void ui_act_update(void) {
 
     int newer = 0;                                   /* 1 = a newer release exists */
     if (!latest[0])
-        snprintf(status, sizeof status, "status: no answer from GitHub (network, or curl missing)");
+        snprintf(status, sizeof status, "%s", body[0]
+                 ? "status: the feed answered but carried no version"
+                 : "status: no answer from GitHub (network, or curl missing)");
     else {
         int cmp = ui_vcmp(MC_VERSION, latest);
         if (cmp < 0) {

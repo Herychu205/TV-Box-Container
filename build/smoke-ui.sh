@@ -152,6 +152,25 @@ JSON
         bad "menu pty enter" "rc=$rc"
     fi
 
+    # 9c. Ship pack: the path prompt must hand its default to the command
+    #     (ui_ask(p, buf, buf) used to wipe the buffer and ship ran with an empty -o)
+    st2="$tmp/home"; mkdir -p "$st2"
+    sleep 600 & squatter2=$!
+    mkdir -p "$tmp/state2/packme"
+    printf 'rootfs=/tmp/not-real\nimage=alpine-3.19\nnet=host\n' >"$tmp/state2/packme/config"
+    printf '%s\n' "$squatter2" >"$tmp/state2/packme/pid"
+    ( sleep 1; printf '7'; sleep 0.6; printf '\r'; sleep 0.8; printf '\r'; sleep 0.8
+      printf '\r'; sleep 2; printf 'q'; sleep 0.4; printf 'q'; sleep 0.4; printf 'q'; sleep 0.4 ) \
+        | timeout 30 script -qec "HOME=$st2 MC_STATE_BASE=$tmp/state2 $MC menu" /dev/null >"$tmp/tui5b" 2>&1
+    rc=$?
+    kill "$squatter2" 2>/dev/null
+    if [ $rc -eq 0 ] && grep -aq "file to write \[$st2/packme.tar.gz\]" "$tmp/tui5b" \
+        && grep -aq -- "-o $st2/packme.tar.gz" "$tmp/tui5b"; then
+        ok "menu (pty): Ship pack uses its default file name instead of an empty -o"
+    else
+        bad "menu pty ship default path" "rc=$rc"
+    fi
+
     # 10. Ship is the "container in one file" screen: pack / unpack / inspect
     ( sleep 1; printf '7'; sleep 0.8; printf 'q'; sleep 0.5; printf 'q'; sleep 0.5 ) \
         | timeout 30 script -qec "$MC menu" /dev/null >"$tmp/tui4" 2>&1
