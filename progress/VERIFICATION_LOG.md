@@ -2306,3 +2306,31 @@ left app - it is still running
 
 `ps` afterwards: `app RUNNING /bin/sh -c while :; do sleep 3600; done` - created from the menu, still
 up after leaving the shell. The box runs that build at `/usr/local/bin/minicontainer`.
+
+## 2026-12-08 — menu entry 1, in-container `minicontainer`, CI no longer churns the box
+
+- Laptop (x86_64): `smoke-ui` 13/0, `smoke-docker` 23/0, `smoke-sdk` 11/0.
+  aarch64 CI flags (muslcc, `-no-pie`): **321.480 B** (gate 344.064).
+- pty 80×24, `MC_STATE_BASE` empty: `1` opens the Create form directly (no
+  four-item "none yet" menu); `Esc` returns to the main menu; `q` → `bye.`,
+  `rc=0`.
+- CI run `48084201109` (commit `298426b`): all build/local-test/smoke jobs green,
+  `hardware-test` **skipped on push** (now tag / `workflow_dispatch` only).
+- Deployed `98908d5b…` (345.992 B, buildroot aarch64 toolchain) to the box via
+  Tailscale; `scp` to the live path returned `Text file busy`, so it was copied
+  to `mc.new` and `mv`'d over the old inode. Box `sha256sum` matches the local
+  build.
+- Real container on the box with that binary:
+
+```
+$ minicontainer run -d --name t-chk --rootfs /opt/rootfs /bin/sh -c 'while :; do sleep 1; done'
+$ printf 'minicontainer\n' | minicontainer shell t-chk
+(t-chk) tvbox:/ # left t-chk - it is still running  (stop: minicontainer stop t-chk)
+$ minicontainer ps        -> t-chk RUNNING 37991
+$ minicontainer rm -f t-chk -> stopped, removed
+```
+
+Earlier the same day, CI `hardware-test` on the box (commit `519c03d`, run
+`48080049350`) gave `test.sh` **201 PASS / 0 FAIL / 1 SKIP / 202** including
+`P4.8 shell: minicontainer inside leaves the shell`, and `test-compat.sh`
+**13/0/1**.
