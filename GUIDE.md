@@ -430,6 +430,9 @@ Lệnh: `minicontainer ship --container ID --portable -o FILE.tar.gz`.
   Máy đích tự lấy image đó **cho CPU của nó** (đã có trong store, hoặc `pull` một lần) rồi áp delta →
   chạy native. Đo thật: 20 KB file riêng → bundle **42 KB** thay vì 3,85 MB; container không có file
   riêng → **~1 KB**. Bundle đầy đủ (mục 1) thì chỉ đi được giữa hai máy cùng kiến trúc.
+- **Máy đích không có mạng:** dùng image bundle tự chứa cho đúng arch đó —
+  `minicontainer export --arch=x86_64 --base=busybox:latest <image> -o FILE.tar.gz` (máy pack cần mạng
+  một lần để lấy base; bundle ~4 MB và `import` được offline ở máy đích cùng arch).
 - sha256 của `container.tar` được kiểm khi unpack; file bị cắt/sửa bị từ chối.
 - `rm` container đã unpack sẽ xoá luôn bản rootfs riêng của nó (không để rác); rootfs của image dùng
   chung thì không bị xoá.
