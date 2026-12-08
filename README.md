@@ -69,6 +69,25 @@ sudo minicontainer pull base-mini --url=/srv/rootfs --dest=/opt/rootfs --sha256=
 sudo minicontainer run --rootfs=/opt/rootfs /bin/sh
 ```
 
+## Where it runs
+
+One static Linux binary (musl, ~350 KB), no daemon and no libc dependency:
+
+| Host | Status |
+|---|---|
+| Linux aarch64 / x86_64 / armv7l / riscv64 | runs containers directly (root needed: user namespaces + cgroup v2) |
+| Windows | inside **WSL2** (Ubuntu/Debian): copy the binary, `chmod +x`, same commands |
+| macOS | inside a Linux VM (or the Docker Desktop VM); the kernel features it needs do not exist on Darwin |
+| Any OS, no Linux | can still carry the file: a bundle is an ordinary `.tar.gz` |
+
+Containers move between CPUs two ways, neither of them emulation:
+
+- **Tiny:** `minicontainer ship --container <id> --portable -o FILE.tar.gz` carries the base image
+  name plus only the files you changed. Measured: **42 KB** against 3.85 MB for the whole rootfs; the
+  target pulls the base once for its own CPU and runs it natively.
+- **Offline:** `minicontainer export --arch=<target> --base=<image ref> <image> -o FILE.tar.gz`
+  carries the target-arch base inside, so an offline machine of that architecture can `import` it.
+
 ## Ship one image to another architecture
 
 Build only the native image on the small box. `export --arch` reads the image's `base=` and
@@ -245,6 +264,8 @@ journald; there is no libsystemd dependency and no event is required for operati
 ## Limits (read this before deploying)
 
 - **Linux only**, **root required**, **cgroup v2 only** (no cgroup v1 fallback).
+- **No emulation**: a rootfs runs only on its own CPU. A foreign whole-rootfs bundle is refused; use
+  `ship --portable` (native rebuild on the target) or `export --arch` (self-contained, offline).
 - Root switch uses **`chroot`**, not `pivot_root` (pivot_root returns `EPERM` under this kernel's
   user namespace).
 - `--net=bridge` has **no DNS resolver**; containers reach each other by name through
