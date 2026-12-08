@@ -652,7 +652,10 @@ sleep 0.5
 t "P4.8 shell: a piped command runs inside the container" sh -c "printf 'echo piped-ok\\nexit\\n' | $MC shell $SHID | grep -q piped-ok"
 t "P4.8 shell: MC_CONTAINER names the container inside" sh -c "$MC shell $SHID /bin/sh -c 'echo v=\$MC_CONTAINER' >/tmp/mcenv.log 2>&1; grep -q v=$SHID /tmp/mcenv.log || sed 's/^/      got: /' /tmp/mcenv.log"
 t "P4.8 shell: leaving it keeps the container running" sh -c "printf 'exit\\n' | $MC shell $SHID >/dev/null 2>&1; $MC ps | grep -q $SHID"
-t "P4.8 shell: PS1 inside names the container" sh -c "$MC shell $SHID /bin/sh -c 'echo P=\$PS1' | grep -q 'P=mc($SHID)'"
+# The prompt contract changed with the UX pass (2026-12-08): it used to be
+# "mc(<id>) ...", now it is "(<id>) <host>:<cwd> # " so it matches the shell the
+# user asked for, e.g. "(app) tvbox:~#". Assert the container part + separator.
+t "P4.8 shell: PS1 inside names the container" sh -c "$MC shell $SHID /bin/sh -c 'echo P=\$PS1' | grep -q 'P=($SHID) '"
 t "P4.8 exec <id> with no command goes into the shell" sh -c "printf 'echo vi-ok\\nexit\\n' | $MC exec $SHID | grep -q vi-ok"
 t "P4.8 shell: extra arguments run that command instead" sh -c "$MC shell $SHID /bin/echo one-shot-ok | grep -qx one-shot-ok"
 t "P4.8 shell: a stopped container is refused with a hint" sh -c "$MC stop $SHID >/dev/null 2>&1; $MC shell $SHID </dev/null 2>&1 | grep -q 'is not running'"

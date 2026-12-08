@@ -924,6 +924,19 @@ static int ui_split_words(char *s, char **out, int max) {
     return n;
 }
 
+/* A name the CLI can take as one argument: no spaces, no shell characters. */
+static int ui_name_ok(const char *s) {
+    if (!s || !*s) return 0;
+    for (const char *p = s; *p; p++) {
+        int c = (unsigned char)*p;
+        int ok = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+                 (c >= '0' && c <= '9') || c == '_' || c == '-' || c == '.';
+        if (!ok) return 0;
+        if (p == s && (c == '-' || c == '.')) return 0;
+    }
+    return 1;
+}
+
 /* Create a container: one form, then `run` with exactly those values. */
 static void ui_act_create(struct ui_cfg *c) {
     struct ui_cfg f = *c;
@@ -945,10 +958,19 @@ static void ui_act_create(struct ui_cfg *c) {
     };
     char status[64];
     ui_status(status, sizeof status);
-    if (ui_form("Create a container", fields, 9, "Create",
-                "left/right changes; enter edits. empty command = create + enter a shell",
-                status) < 0)
-        return;
+    for (;;) {
+        if (ui_form("Create a container", fields, 9, "Create",
+                    "left/right changes; enter edits. empty command = create + enter a shell",
+                    status) < 0)
+            return;
+        if (ui_name_ok(f.name)) break;
+        ui_restore();
+        printf("\n  name '%s' is not usable - use letters, digits, '.', '_' or '-' (no spaces)\n",
+               f.name);
+        fflush(stdout);
+        if (ui_begin() != 0) return;
+        ui_pause();
+    }
     char *a[32];
     int n = 0;
     /* No command given: there is nothing to run, so the container would exit the
@@ -1034,7 +1056,7 @@ static void ui_act_create(struct ui_cfg *c) {
             "Leave it running and go back to the menu",
         };
         const char *opts_help[2] = {
-            note[0] ? note : "the prompt becomes mc(<id>) / #; exit keeps it running",
+            note[0] ? note : "the prompt becomes (<id>) <host>:/ #; exit keeps it running",
             "the container stays up; open it later from Containers",
         };
         int sel = 0;
@@ -1045,6 +1067,14 @@ static void ui_act_create(struct ui_cfg *c) {
 
 /* Run the saved settings, showing exactly what will be used first. */
 static void ui_act_run_saved(struct ui_cfg *c) {
+    if (!ui_name_ok(c->name)) {
+        ui_restore();
+        printf("\n  Settings name '%s' is not usable - use letters, digits, '.', '_' or '-' (no spaces)\n",
+               c->name);
+        fflush(stdout);
+        if (ui_begin() == 0) ui_pause();
+        return;
+    }
     char *a[24];
     int n = 0;
     a[n++] = (char *)ui_self();
@@ -1088,10 +1118,9 @@ static void ui_act_settings(struct ui_cfg *c) {
 
 /* --- enter a container (the `conda activate` half of the flow) ---
  *
- * Entering replaces the menu process with `minicontainer shell <id>`: the terminal
- * belongs to the container until you type exit/Ctrl-D, then you are back at your own
- * prompt and the container is still running. Typing `minicontainer` opens this menu
- * again. No half-alive child, no screen to get stuck in. */
+ * Entering runs `minicontainer shell <id>` as a child and waits for it: the terminal
+ * belongs to the container until you type exit, Ctrl-D or `minicontainer`, then the
+ * menu comes back on the same screen and the container is still running. */
 static int ui_container_alive(const char *id) {
     char f[PATH_MAX], buf[64];
     snprintf(f, sizeof f, "%s/%s/pid", ui_state_base(), id);
@@ -1111,10 +1140,30 @@ static void ui_enter_container(const char *id, const char *note) {
     ui_restore();
     if (note && *note) printf("\n  Note: %s\n", note);
     fflush(stdout);
-    execv(a[0], a);
-    printf("  cannot start the shell for %s: %s\n", id, strerror(errno));
-    fflush(stdout);
-    if (ui_begin() == 0) ui_pause();        /* leave the terminal usable after a failure */
+    pid_t p = fork();
+    if (p == 0) {
+        execv(a[0], a);
+        fprintf(stderr, "  cannot start the shell for %s: %s\n", id, strerror(errno));
+        _exit(127);
+    }
+    /* While the shell owns the terminal, Ctrl-C belongs to it, not to us. */
+    struct sigaction ign, old_int, old_quit;
+    memset(&ign, 0, sizeof ign);
+    ign.sa_handler = SIG_IGN;
+    sigaction(SIGINT, &ign, &old_int);
+    sigaction(SIGQUIT, &ign, &old_quit);
+    int rc = 1;
+    if (p > 0) {
+        int st = 0;
+        while (waitpid(p, &st, 0) < 0 && errno == EINTR) {}
+        rc = WIFEXITED(st) ? WEXITSTATUS(st) : 1;
+    }
+    sigaction(SIGQUIT, &old_quit, NULL);
+    /* `exit`, Ctrl-D, or `minicontainer` inside the container lands here: back
+     * in the menu, not at the host prompt. ui_begin() re-installs SIGINT. */
+    if (ui_begin() != 0) { sigaction(SIGINT, &old_int, NULL); return; }
+    if (rc == 127 || rc == EXIT_SETUP_ERROR || rc == EXIT_CHILD_ERROR)
+        ui_pause();                             /* let the user read the failure */
 }
 
 /* ---- catalog: a JSON list of ready images, fetched once and cached ---- */
@@ -1809,8 +1858,8 @@ static void ui_act_help(void) {
                          "   Pick a container to see its saved config (image, network, ip,",
                          "   ram, cpu, pids, restart, hostname), then Actions: logs, stats,",
                          "   inspect, start/stop/restart, remove, Enter it (a shell inside),",
-                         "   copy a file. Enter gives a prompt like `mc(name) / #`; leaving",
-                         "   it with exit or Ctrl-D does NOT stop the container.",
+                         "   copy a file. Enter gives a prompt like `(name) tvbox:/ #`;",
+                         "   exit, Ctrl-D or `minicontainer` leaves the container running.",
                          "   Only the actions that apply to its state are listed.",
                          "",
                          "2  Create a container",

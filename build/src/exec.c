@@ -295,6 +295,30 @@ int do_exec(const char *id, char **cmd) {
     return WIFEXITED(status) ? WEXITSTATUS(status) : EXIT_SIGNAL_BASE + WTERMSIG(status);
 }
 
+/* Give the interactive shell a `minicontainer` built-in that leaves the
+ * container, so the same word works inside and outside. It is a shell function
+ * read from a pipe (ENV=/proc/self/fd/N), so nothing is written to the image.
+ * ash/dash honour ENV; bash does not, and `exit` still works there. */
+static int shell_env_fd(void) {
+    static const char script[] =
+        "minicontainer() {\n"
+        "  if [ $# -eq 0 ]; then exit 0; fi\n"
+        "  printf 'inside %s: run minicontainer (no args) or exit to leave\\n' \"$MC_CONTAINER\"\n"
+        "}\n";
+    int p[2];
+    if (pipe(p) < 0) return -1;
+    ssize_t w = write(p[1], script, sizeof script - 1);
+    close(p[1]);
+    if (w != (ssize_t)(sizeof script - 1)) { close(p[0]); return -1; }
+    int fd = fcntl(p[0], F_DUPFD, 10);          /* high fd, stays open across exec */
+    close(p[0]);
+    if (fd < 0) return -1;
+    char path[64];
+    snprintf(path, sizeof path, "/proc/self/fd/%d", fd);
+    setenv("ENV", path, 1);
+    return fd;
+}
+
 /* Enter a container's shell the way `conda activate` enters an environment:
  * the prompt says where you are, and leaving the shell does NOT stop the
  * container - you are back outside, the container keeps running. */
@@ -321,6 +345,12 @@ int do_shell(const char *id, char **cmd) {
     snprintf(shp, sizeof shp, "%s/bin/sh", rootp);
     int have_sh = access(shp, X_OK) == 0;
 
+    static char *sh_argv[] = { "/bin/sh", "-i", NULL };
+    char **argv = cmd;
+    int want_shell = (!argv || !argv[0]);
+    if (want_shell) argv = sh_argv;
+    int envfd = want_shell ? shell_env_fd() : -1;
+
     /* Prompt shows the container and the machine you are on, e.g.
      * "(app) tvbox:/ #". The host name is read before do_exec() changes the
      * UTS namespace, so it stays the machine the container runs on. */
@@ -333,17 +363,13 @@ int do_shell(const char *id, char **cmd) {
     setenv("MC_CONTAINER", id, 1);
     setenv("MC_PROMPT", ps1, 1);
 
-    static char *sh_argv[] = { "/bin/sh", "-i", NULL };
-    char **argv = cmd;
-    int want_shell = (!argv || !argv[0]);
-    if (want_shell) argv = sh_argv;
     /* have_sh is only a hint: the access() check goes through /proc/<pid>/root and can
      * say no on a box where the shell is perfectly runnable. Try anyway; the hint is
      * printed below only if the exec really fails. */
 
     pid_t init_pid = pid;                 /* host pid of the container's init */
-    printf("entering %s  (prompt: mc(%s) ...)\n", id, id);
-    printf("  type `exit` or Ctrl-D to come back here - the container keeps running\n");
+    printf("entering %s  (prompt: (%s) %s:...)\n", id, id, host[0] ? host : "container");
+    printf("  type `exit`, Ctrl-D, or `minicontainer` to come back - the container keeps running\n");
     fflush(stdout);
 
     /* Ctrl-C inside the shell must interrupt the container command, not us:
@@ -355,6 +381,7 @@ int do_shell(const char *id, char **cmd) {
     sigaction(SIGQUIT, &ign, &old_quit);
 
     int rc = do_exec(id, argv);
+    if (envfd >= 0) close(envfd);
 
     sigaction(SIGINT, &old_int, NULL);
     sigaction(SIGQUIT, &old_quit, NULL);
