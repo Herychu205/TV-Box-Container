@@ -2581,3 +2581,29 @@ Bundle aarch64 thật (`12.tar.gz`, 3 850 133 B) chép sang laptop x86_64:
 
 Chưa đo: một lần `start` đầy đủ cho container emulated trong runtime (laptop không có root, box chỉ có
 aarch64) — cần một lần chạy có root trên máy x86_64 có qemu để đóng nốt.
+
+## 2026-12-08 — `ship --portable`: base image + delta, chạy native (đo trên box)
+
+Câu hỏi: một file ship dùng được ở máy khác kiến trúc mà **không qemu**, thêm càng ít càng tốt.
+Cách làm: bundle `kind: portable` = **tên image gốc + `delta.list` + chỉ những file đã đổi**. Máy đích
+lấy image gốc cho CPU của nó (store/pull) rồi áp delta → chạy native.
+
+Đo trên box S905W, container `proj` (rootfs riêng) với 20 KB file riêng:
+
+| | |
+|---|---|
+| portable bundle | **42 418 B** (`files carried: 4`) |
+| full container bundle | **3 850 238 B** |
+| container tạo thẳng từ image (không file riêng) | **1 068 B** |
+| unpack portable trên box | `unpacked: proj-3 (stopped)`, `opt/app/hi.txt` = `hello-portable`, `blob.bin` 20 000 B |
+| `ship --inspect` | `kind: portable container (base image + your files)`, `base: busybox-latest` |
+
+Cơ chế: mỗi image ghi `manifest` (path + hash + mode/uid/gid + mtime) **ngay lúc pull/build**
+(`img.c`), trước khi container ghi vào rootfs; `delta.c` thêm `mc_manifest_save/load`, bỏ qua
+filesystem mount trong rootfs (không đi vào `/proc` của container đang chạy) và các đường dẫn runtime
+tự tạo (`.oldroot`, `proc`, `dev`, `sys`, `run`, `tmp`, `etc/hosts`, `etc/resolv.conf`).
+
+Test: `test.sh` thêm **P4.7b** (4 check) → trên box **205 PASS / 0 FAIL / 1 SKIP / 206**;
+`smoke-ui.sh` **28/0/0** (laptop). Ghi chú: container tạo bằng `--image` dùng chung rootfs với image,
+nên chỉ những gì ghi được vào rootfs mới vào delta; project nằm trong bind mount (`-v`) thì không đi
+theo bundle (đúng như thiết kế — đó là thư mục của máy).
