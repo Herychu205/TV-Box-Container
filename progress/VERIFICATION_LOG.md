@@ -2522,3 +2522,26 @@ now runs in `do_rm` and `gc_state`.
 so the old demo containers (`app`, `app-1`, `app-2`) are gone after the run; the
 box is left with 0 containers and 0 orphan cgroups (`gc --dry-run`: nothing to
 clean). Images are untouched.
+
+## 2026-12-08 — v2.3.3 (tag + release) và ba lỗi menu đo trên box
+
+Phát hiện bằng cách tự lái TUI trên box qua pty (`script -qec`), không suy đoán từ code.
+
+| Lỗi | Trước | Sau |
+|---|---|---|
+| Ship pack (`7` → `1` → Enter → Enter) | `$ ship --container app -o ` (rỗng) → `[exit 1]`, không có file | `-o /root/app.tar.gz` → `[exit 0]`, 3 850 423–3 850 467 B, sha256 trên màn hình khớp file |
+| Quick Run (`3` → `[ Run it ]`) | container chết ngay (`/bin/sh` đọc EOF), không vào được | `entering app` → `(app) tvbox:/ #` → `exit` → vẫn RUNNING |
+| Update (feed thiếu `tag_name`) | "no answer from GitHub (network, or curl missing)" | "the feed answered but carried no version" |
+
+Nguyên nhân chính của Ship: `ui_ask(prompt, def, out, n)` được gọi với `def` và `out` là cùng một
+buffer nên dòng ghi default cuối hàm xoá chính nó; đã copy default sang buffer riêng, thêm case pty
+vào `smoke-ui.sh`.
+
+Đo được:
+- Laptop x86_64 (release musl, 313 288 B, `minicontainer 2.3.3`): `smoke-ui.sh` **27 PASS / 0 FAIL**.
+- Box S905W (artifact CI aarch64 337 864 B, sha `3303c0d2…`): `test.sh` **201 PASS / 0 FAIL / 1 SKIP /
+  202**; hai luồng trên chạy lại với chính binary CI: Quick Run vào shell OK, Ship tạo file
+  3 850 423 B, sha `20d5861f…`.
+- CI run `48127273332`: 4 build (x86_64/aarch64/armv7l/riscv64, size gate aarch64 qua), smoke-sdk,
+  local-test 22.04 + 24.04, hardware-test (box), release — tất cả xanh; release `v2.3.3` 11 asset.
+- Box sau test: 0 container, 0 cgroup rác.
