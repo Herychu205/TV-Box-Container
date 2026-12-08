@@ -204,7 +204,14 @@ static void ui_pause(void) {
 }
 
 /* Run a child command at the real terminal, then come back to the menu. */
+static int ui_run_p(char *const *argv, int pause);
+static int ui_run_capture(char *const *argv, char *out, size_t outn, int pause);
+
 static int ui_run(char *const *argv) {
+    return ui_run_p(argv, 1);
+}
+
+static int ui_run_p(char *const *argv, int pause) {
     ui_restore();
     printf("\n  $");
     for (int i = 1; argv[i]; i++) printf(" %s", argv[i]);
@@ -222,10 +229,70 @@ static int ui_run(char *const *argv) {
         waitpid(p, &st, 0);
         rc = WIFEXITED(st) ? WEXITSTATUS(st) : 1;
     }
-    printf("\n  [exit %d]", rc);
+    printf("\n  [exit %d]\n", rc);
     fflush(stdout);
     if (ui_begin() != 0) return rc;
-    ui_pause();
+    if (pause) ui_pause();
+    return rc;
+}
+
+/* Last non-empty line of captured output: that is the id the runtime used. */
+static void ui_last_line(const char *s, char *out, size_t n) {
+    out[0] = 0;
+    const char *best = NULL;
+    size_t bestlen = 0;
+    for (const char *p = s; p && *p;) {
+        const char *e = strchr(p, '\n');
+        size_t len = e ? (size_t)(e - p) : strlen(p);
+        size_t b = 0, en = len;
+        while (b < en && (p[b] == ' ' || p[b] == '\t' || p[b] == '\r')) b++;
+        while (en > b && (p[en - 1] == ' ' || p[en - 1] == '\t' || p[en - 1] == '\r')) en--;
+        if (en > b) { best = p + b; bestlen = en - b; }
+        p = e ? e + 1 : NULL;
+    }
+    if (best && bestlen < n) { memcpy(out, best, bestlen); out[bestlen] = 0; }
+}
+
+
+/* Run and also capture stdout, so the Create flow can learn the name the runtime
+ * actually used (run suffixes duplicates: app -> app-1 -> app-2). */
+static int ui_run_capture(char *const *argv, char *out, size_t outn, int pause) {
+    if (outn) out[0] = 0;
+    ui_restore();
+    printf("\n  $");
+    for (int i = 1; argv[i]; i++) printf(" %s", argv[i]);
+    putchar('\n');
+    fflush(stdout);
+
+    int fds[2];
+    if (pipe(fds) < 0) return ui_run_p(argv, pause);
+    int rc = 1;
+    pid_t p = fork();
+    if (p == 0) {
+        close(fds[0]);
+        dup2(fds[1], STDOUT_FILENO);
+        close(fds[1]);
+        execv(argv[0], argv);
+        _exit(127);
+    }
+    close(fds[1]);
+    size_t used = 0;
+    char buf[256];
+    ssize_t r;
+    while ((r = read(fds[0], buf, sizeof buf)) > 0) {
+        fwrite(buf, 1, (size_t)r, stdout);            /* still show it */
+        if (outn && used + (size_t)r < outn) {
+            memcpy(out + used, buf, (size_t)r);
+            used += (size_t)r;
+            out[used] = 0;
+        }
+    }
+    close(fds[0]);
+    if (p > 0) { int st = 0; while (waitpid(p, &st, 0) < 0 && errno == EINTR) {} rc = WIFEXITED(st) ? WEXITSTATUS(st) : 1; }
+    printf("\n  [exit %d]\n", rc);
+    fflush(stdout);
+    if (ui_begin() != 0) return rc;
+    if (pause) ui_pause();
     return rc;
 }
 
@@ -552,6 +619,7 @@ static void ui_text_page(const char *title, const char *const *lines, int n) {
 
 static void ui_act_create(struct ui_cfg *c);
 static void ui_act_run_saved(struct ui_cfg *c);
+
 static int ui_container_alive(const char *id);
 static void ui_enter_container(const char *id);
 static void ui_act_images(struct ui_cfg *c);
@@ -831,18 +899,24 @@ static void ui_act_create(struct ui_cfg *c) {
     f.detach = atoi(detach) != 0;
     *c = f;
     ui_cfg_save(c);
-    ui_run(a);
+
+    char out[256] = "";
+    ui_run_capture(a, out, sizeof out, 0);
+    /* run suffixes a duplicate name (app -> app-1), so enter what it printed. */
+    char actual[64] = "";
+    ui_last_line(out, actual, sizeof actual);
+    if (!actual[0]) snprintf(actual, sizeof actual, "%s", f.name);
     /* Give a just-started container a moment to appear, then go inside: with no
      * command we hold it open, so this is "create and land inside". If it exits
      * anyway, say so with the last log lines instead of a namespace error. */
     if (det) {
-        for (int i = 0; i < 12 && !ui_container_alive(f.name); i++) usleep(150 * 1000);
+        for (int i = 0; i < 12 && !ui_container_alive(actual); i++) usleep(150 * 1000);
     }
-    if (det && !ui_container_alive(f.name)) {
+    if (det && !ui_container_alive(actual)) {
         char cmdline[256];
-        snprintf(cmdline, sizeof cmdline, "%s logs --tail=10 %s 2>&1 | tail -5", ui_self(), f.name);
+        snprintf(cmdline, sizeof cmdline, "%s logs --tail=10 %s 2>&1 | tail -5", ui_self(), actual);
         ui_restore();
-        printf("\n  %s exited right after it started - nothing to enter.\n", f.name);
+        printf("\n  %s exited right after it started - nothing to enter.\n", actual);
         printf("  leave the command empty to get a shell, or give a long-running one.\n\n");
         fflush(stdout);
         ui_shell(cmdline);
@@ -852,18 +926,18 @@ static void ui_act_create(struct ui_cfg *c) {
     }
     /* Created and running: offer to go inside, the way `conda create -n x` then
      * `conda activate x` would. Leaving the shell keeps it running. */
-    if (det && ui_container_alive(f.name)) {
+    if (det && ui_container_alive(actual)) {
         char status2[64];
         ui_status(status2, sizeof status2);
         char title[160];
-        snprintf(title, sizeof title, "%s is running", f.name);
+        snprintf(title, sizeof title, "%s is running", actual);
         static const char *const opts[] = {
             "Enter it now (interactive shell)",
             "Leave it running and go back to the menu",
         };
         int sel = 0;
         if (hold || ui_menu(title, opts, NULL, 2, &sel, UI_KEYS, status2) == 0)
-            ui_enter_container(f.name);      /* create -> enter, one step */
+            ui_enter_container(actual);      /* create -> enter, one step */
     }
 }
 

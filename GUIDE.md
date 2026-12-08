@@ -387,6 +387,8 @@ sudo minicontainer shell web1 /bin/sh -c 'ls /'   # một lệnh, không mở sh
 - Ra bằng `exit`/Ctrl-D: container **vẫn chạy**, in `left <id> - it is still running`.
 - Ctrl-C trong shell chỉ ngắt lệnh bên trong (cha bỏ qua SIGINT/SIGQUIT).
 - Container đã dừng → báo `is not running - start it first`; image không có `/bin/sh` → báo rõ.
+- Menu → **2 Create**: để trống `command` thì container được giữ mở và bạn **vào luôn bên trong**;
+  nếu tên đã tồn tại, runtime đặt `app-1`/`app-2` và menu vào đúng tên đó (in ra trước khi vào).
 - Menu: Containers → container RUNNING → **Enter it (interactive shell)**. Menu trao terminal cho
   container; `exit`/Ctrl-D là về prompt của bạn, container vẫn chạy, gõ `minicontainer` để mở lại menu.
   Create xong cũng hỏi "Enter it now" (cùng cơ chế).

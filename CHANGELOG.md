@@ -21,6 +21,12 @@ Tạo container xong là **vào luôn bên trong nó**, và không còn thông b
   directory` bằng `container 'x' exited before the shell could start: …`, và `shell` kiểm tra
   `pid_running` trước khi thử mở namespace.
 
+- **Enter đúng container vừa tạo**: `run` tự đặt tên khi trùng (`app` → `app-1`) và in tên thật ra;
+  menu cũ vào nhầm tên trong form (`app`) nên gặp container cũ đã dừng → `cannot open namespace`. Giờ
+  menu **bắt lấy tên runtime in ra** rồi vào đúng container đó.
+- **Bỏ bước "press Enter to continue"** giữa `Create` và lúc vào shell: `ui_run_capture()` chạy và
+  đọc stdout luôn, không dừng chờ phím nữa.
+
 ### Tests
 
 - `test.sh` **P4.9**: container one-shot (`/bin/true`) → `shell` báo `is not running`, `ps` báo
