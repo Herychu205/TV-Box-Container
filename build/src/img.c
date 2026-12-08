@@ -367,6 +367,17 @@ picked: {
     } else {
         fprintf(stderr, "minicontainer: load: cannot parse stored config.json\n");
     }
+    /* Remember the pristine image now: a later portable ship diffs against this
+     * file instead of needing the image again. */
+    {
+        struct mc_manifest *m = NULL;
+        if (mc_manifest_build(rootfs, &m) == 0) {
+            char man[PATH_MAX];
+            fmt_path(man, sizeof man, "%s/manifest", dir);
+            mc_manifest_save(m, man);
+        }
+        mc_manifest_free(m);
+    }
     rc = 0;
 
 out:

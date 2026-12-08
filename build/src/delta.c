@@ -108,7 +108,17 @@ static int manifest_add(struct mc_manifest *m, const char *path, const struct st
     return 0;
 }
 
+static int manifest_walk_dev(struct mc_manifest *m, const char *root, const char *rel,
+                             dev_t rootdev);
+
 static int manifest_walk(struct mc_manifest *m, const char *root, const char *rel) {
+    struct stat rst;
+    if (lstat(root, &rst) < 0) return -1;
+    return manifest_walk_dev(m, root, rel, rst.st_dev);
+}
+
+static int manifest_walk_dev(struct mc_manifest *m, const char *root, const char *rel,
+                             dev_t rootdev) {
     char full[PATH_MAX];
     if (rel[0]) {
         if (fmt_path(full, sizeof full, "%s/%s", root, rel) < 0) return -1;
@@ -138,13 +148,16 @@ static int manifest_walk(struct mc_manifest *m, const char *root, const char *re
             rc = -1;
             break;
         }
+        /* A container rootfs has /proc, /dev and friends mounted while it runs:
+         * they are not part of the filesystem, and walking them is endless. */
+        if (st.st_dev != rootdev && !S_ISLNK(st.st_mode)) continue;
         if (manifest_add(m, nrel, &st, nfull) < 0) {
             fprintf(stderr, "delta: cannot record %s: %s\n", nrel, strerror(errno));
             rc = -1;
             break;
         }
         if (S_ISDIR(st.st_mode) && !S_ISLNK(st.st_mode)) {
-            if (manifest_walk(m, root, nrel) < 0) { rc = -1; break; }
+            if (manifest_walk_dev(m, root, nrel, rootdev) < 0) { rc = -1; break; }
         }
     }
     closedir(d);
@@ -185,6 +198,78 @@ static const struct mc_file_ent *manifest_find(const struct mc_manifest *m, cons
         else lo = mid + 1;
     }
     return NULL;
+}
+
+/* Persist a manifest next to an image, so a later pack can tell what the
+ * container added without needing the pristine image again. Text, one entry a
+ * line: <type> <hash-hex> <mode> <uid> <gid> <size> <path> */
+int mc_manifest_save(const struct mc_manifest *m, const char *path) {
+    char tmp[PATH_MAX];
+    if (fmt_path(tmp, sizeof tmp, "%s.tmp", path) < 0) return -1;
+    FILE *f = fopen(tmp, "w");
+    if (!f) return -1;
+    for (size_t i = 0; i < m->n; i++) {
+        const struct mc_file_ent *e = &m->v[i];
+        if (fprintf(f, "%c %016llx %o %u %u %lld %lld.%ld %s\n", e->type,
+                    (unsigned long long)e->hash, e->mode, e->uid, e->gid, e->size,
+                    e->mtime_sec, e->mtime_nsec, e->path) < 0) {
+            fclose(f);
+            unlink(tmp);
+            return -1;
+        }
+    }
+    if (fclose(f) != 0) { unlink(tmp); return -1; }
+    return rename(tmp, path);
+}
+
+int mc_manifest_load(const char *path, struct mc_manifest **out) {
+    FILE *f = fopen(path, "r");
+    if (!f) return -1;
+    struct mc_manifest *m = calloc(1, sizeof *m);
+    if (!m) { fclose(f); return -1; }
+    char line[PATH_MAX + 128];
+    while (fgets(line, sizeof line, f)) {
+        char type, hex[32], mode[16], mt[40];
+        unsigned uid, gid;
+        long long size;
+        char rel[PATH_MAX];
+        if (sscanf(line, " %c %31s %15s %u %u %lld %39s %[^\n]", &type, hex, mode, &uid, &gid,
+                   &size, mt, rel) != 8) {
+            free(m->v);
+            free(m);
+            fclose(f);
+            return -1;
+        }
+        if (m->n == m->cap) {
+            size_t nc = m->cap ? m->cap * 2 : 256;
+            struct mc_file_ent *nv = realloc(m->v, nc * sizeof *nv);
+            if (!nv) { free(m->v); free(m); fclose(f); return -1; }
+            m->v = nv;
+            m->cap = nc;
+        }
+        struct mc_file_ent *e = &m->v[m->n];
+        memset(e, 0, sizeof *e);
+        e->path = strdup(rel);
+        if (!e->path) { free(m->v); free(m); fclose(f); return -1; }
+        e->type = (unsigned char)type;
+        e->hash = strtoull(hex, NULL, 16);
+        e->mode = (unsigned)strtoul(mode, NULL, 8);
+        e->uid = uid;
+        e->gid = gid;
+        e->size = size;
+        {
+            char *dot = strchr(mt, '.');
+            if (dot) {
+                *dot = 0;
+                e->mtime_nsec = strtol(dot + 1, NULL, 10);
+            }
+            e->mtime_sec = strtoll(mt, NULL, 10);
+        }
+        m->n++;
+    }
+    fclose(f);
+    *out = m;
+    return 0;
 }
 
 int mc_manifest_has(const struct mc_manifest *m, const char *path) {

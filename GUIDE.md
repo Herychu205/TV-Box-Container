@@ -406,10 +406,17 @@ Ship đóng gói **chính container** (project đang phát triển): toàn bộ 
 cần Docker ở máy đích.
 
 ```
- 1  Pack a container into one file  (single .tar.gz)
- 2  Unpack a file onto this machine
- 3  What is inside the file?
+ 1  Pack this container into one file
+ 2  Pack it for any machine  (base image + only my files)
+ 3  Unpack a file onto this machine
+ 4  Look inside a file
 ```
+
+**Chuyển sang máy khác kiến trúc mà không cần qemu:** dùng mục **2**. Bundle chỉ mang *tên image gốc*
++ `delta.list` và đúng những file bạn đã thêm/sửa. Máy đích tự lấy image đó cho CPU của nó (đã có
+trong store, hoặc `pull` một lần) rồi áp delta — chạy native. Đo thật: container có 20 KB file riêng →
+bundle **42 KB** thay vì 3,85 MB; container không có file riêng → **~1 KB**.
+Lệnh: `minicontainer ship --container ID --portable -o FILE.tar.gz`.
 
 - Pack → chọn container trong danh sách (kèm trạng thái), rồi **chỉ đặt tên**; đuôi `.tar.gz` và thư
   mục (`~/ship/`) là của công cụ. Xong hiện `saved as /root/ship/<ten>.tar.gz`, dung lượng, sha256. Bên trong: `manifest.json` (kind/name/arch/size/sha256/created) +

@@ -20,6 +20,22 @@ Menu nói chuyện như một sản phẩm, không như một terminal: bỏ h�
   "Somewhere else - type a path" cho file chép tay từ máy khác; kết quả là một trang ngắn
   (`unpacked: app-2 (stopped)`, `start: minicontainer start app-2`).
 
+### One bundle, any machine, no emulation: `ship --portable`
+
+- Bundle mới `kind: portable` = **tên image gốc + đúng những file container đã thêm/sửa/xoá**
+  (`delta.list`), không mang cả rootfs. Máy đích tự lấy image gốc **cho CPU của nó** (store có sẵn,
+  hoặc `pull` một lần) rồi áp delta: chạy **native**, không qemu, không chọn arch.
+- Đo trên box với container có 20 KB file riêng: **42 418 B** so với **3 850 238 B** của bundle đầy đủ
+  (nhỏ hơn ~90 lần). Container tạo thẳng từ image (không có file riêng): **1 068 B** — chỉ còn tên
+  image + cấu hình.
+- Để so sánh được "cái gì đã đổi", mỗi image ghi một `manifest` (đường dẫn + hash + mode/uid/gid +
+  mtime) **ngay lúc pull/build**, trước khi container kịp ghi vào rootfs. `delta.c` thêm
+  `mc_manifest_save/load`; đường dẫn do runtime tự tạo (`.oldroot`, `proc`, `dev`, `sys`, `run`, `tmp`,
+  `etc/hosts`, `etc/resolv.conf`) bị loại khỏi delta; file hệ thống mount bên trong rootfs bị bỏ qua
+  khi quét (không đi vào `/proc` của container đang chạy).
+- `ship --inspect` nói rõ `portable container (base image + your files)` + tên base.
+- Menu Ship có thêm mục **"Pack it for any machine (base image + only my files)"**.
+
 ### One bundle, any machine (through qemu)
 
 - `ship --unpack` trên máy **khác kiến trúc** giờ không từ chối ngay: nó tìm `qemu-<arch>-static`

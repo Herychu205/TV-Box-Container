@@ -261,6 +261,7 @@ static const char *ship_state_base(void) {
 
 struct ship_manifest {
     char kind[16], name[BUF_SIZE_MEDIUM], arch[BUF_SIZE_SMALL], sha[65], created[64];
+    char base[BUF_SIZE_MEDIUM];
     long long size;
 };
 
@@ -276,11 +277,13 @@ static int ship_manifest_read(const char *stage, struct ship_manifest *m) {
     int ak = json_obj_get(js, t, 0, "arch");
     int sk = json_obj_get(js, t, 0, "sha256");
     int ck = json_obj_get(js, t, 0, "created");
+    int bk = json_obj_get(js, t, 0, "base");
     if (k >= 0) json_tok_copy(js, &t[k], m->kind, sizeof m->kind);
     if (nk >= 0) json_tok_copy(js, &t[nk], m->name, sizeof m->name);
     if (ak >= 0) json_tok_copy(js, &t[ak], m->arch, sizeof m->arch);
     if (sk >= 0) json_tok_copy(js, &t[sk], m->sha, sizeof m->sha);
     if (ck >= 0) json_tok_copy(js, &t[ck], m->created, sizeof m->created);
+    if (bk >= 0) json_tok_copy(js, &t[bk], m->base, sizeof m->base);
     json_free(js, t);
     return 0;
 }
@@ -356,6 +359,322 @@ static int ship_cfg_set(const char *path, const char *key, const char *val) {
 static int ship_mkdirs(const char *dir) {
     char *const mk[] = { "/usr/bin/mkdir", "-p", (char *)dir, NULL };
     return run_wait(mk);
+}
+
+
+/* ---------------------------------------------------------- portable bundle
+ *
+ * A rootfs is tied to one CPU; an image is not. So a portable bundle carries the
+ * base image *name* plus only the files this container added or changed. The
+ * other machine resolves the same base for its own arch (store or pull) and
+ * applies the delta - native speed, no emulation, and the file on the wire is
+ * the project, not the whole rootfs.
+ *
+ *   manifest.json  {"kind":"portable","base":"busybox-latest", ...}
+ *   container.tar  config, argv, cmd, delta.list, rootfs/ (only the delta)
+ */
+struct portable_list {
+    char **v;
+    size_t n, cap;
+    int err;
+};
+
+static int pl_add(struct portable_list *pl, char op, const char *path) {
+    if (pl->n == pl->cap) {
+        size_t nc = pl->cap ? pl->cap * 2 : 256;
+        char **nv = realloc(pl->v, nc * sizeof *nv);
+        if (!nv) { pl->err = 1; return -1; }
+        pl->v = nv;
+        pl->cap = nc;
+    }
+    size_t l = strlen(path) + 3;
+    char *e = malloc(l);
+    if (!e) { pl->err = 1; return -1; }
+    snprintf(e, l, "%c %s", op, path);
+    pl->v[pl->n++] = e;
+    return 0;
+}
+
+/* Runtime-made paths are not the user's project: they appear in the image rootfs
+ * the moment a container starts, and the target recreates them anyway. */
+static int pl_skip(const char *path) {
+    static const char *const skip[] = {
+        ".oldroot", "proc", "dev", "sys", "run", "tmp",
+        "etc/hosts", "etc/resolv.conf", "etc/hostname",
+    };
+    for (size_t i = 0; i < sizeof skip / sizeof skip[0]; i++) {
+        size_t l = strlen(skip[i]);
+        if (strncmp(path, skip[i], l) == 0 && (path[l] == 0 || path[l] == '/')) return 1;
+    }
+    return 0;
+}
+
+static int pl_collect(char op, const char *path, void *ctx) {
+    if (pl_skip(path)) return 0;
+    return pl_add((struct portable_list *)ctx, op, path);
+}
+
+static void pl_free(struct portable_list *pl) {
+    for (size_t i = 0; i < pl->n; i++) free(pl->v[i]);
+    free(pl->v);
+    pl->v = NULL;
+    pl->n = pl->cap = 0;
+}
+
+/* "<root>/a/b/c" -> mkdir -p "<root>/a/b" */
+static int mkdir_parent(const char *path) {
+    char tmp[PATH_MAX];
+    snprintf(tmp, sizeof tmp, "%s", path);
+    char *slash = strrchr(tmp, '/');
+    if (!slash || slash == tmp) return 0;
+    *slash = 0;
+    return ship_mkdirs(tmp);
+}
+
+/* relative path with no "..", no leading "/" */
+static int rel_safe(const char *p) {
+    if (!p || !*p || p[0] == '/') return 0;
+    for (const char *q = p; *q;) {
+        const char *end = strchr(q, '/');
+        size_t len = end ? (size_t)(end - q) : strlen(q);
+        if (len == 2 && q[0] == '.' && q[1] == '.') return 0;
+        q = end ? end + 1 : q + len;
+    }
+    return 1;
+}
+
+/* Copy one file/dir/symlink from srcroot/<rel> into dstage/<rel>. */
+static int portable_copy(const char *srcroot, const char *rel, const char *dstage) {
+    if (!rel_safe(rel)) return -1;
+    char src[PATH_MAX], dst[PATH_MAX];
+    if (fmt_path(src, sizeof src, "%s/%s", srcroot, rel) < 0 ||
+        fmt_path(dst, sizeof dst, "%s/%s", dstage, rel) < 0) return -1;
+    if (mkdir_parent(dst) != 0) return -1;
+    struct stat st;
+    if (lstat(src, &st) == 0 && S_ISDIR(st.st_mode)) {
+        /* Copy the contents, not the directory itself: the parent usually exists
+         * already and `cp -a src dst` would nest it (opt/app/app/...). */
+        char sd[PATH_MAX], dd[PATH_MAX];
+        if (fmt_path(sd, sizeof sd, "%s/.", src) < 0 || fmt_path(dd, sizeof dd, "%s/.", dst) < 0)
+            return -1;
+        if (ship_mkdirs(dst) != 0) return -1;
+        char *const cpd[] = { "/usr/bin/cp", "-a", sd, dd, NULL };
+        return run_wait(cpd);
+    }
+    char *const cp[] = { "/usr/bin/cp", "-a", src, dst, NULL };
+    return run_wait(cp);
+}
+
+/* Re-apply a portable delta.tar content onto a fresh base rootfs copy. */
+static int portable_apply(const char *listdir, const char *filesdir, const char *dstroot) {
+    char list[PATH_MAX];
+    fmt_path(list, sizeof list, "%s/delta.list", listdir);
+    FILE *f = fopen(list, "r");
+    if (!f) return -1;
+    char line[PATH_MAX + 8];
+    int rc = 0;
+    while (fgets(line, sizeof line, f)) {
+        size_t l = strlen(line);
+        while (l && (line[l - 1] == '\n' || line[l - 1] == '\r')) line[--l] = 0;
+        if (l < 3) continue;
+        char op = line[0];
+        const char *rel = line + 2;
+        if (!rel_safe(rel)) { rc = -1; break; }
+        char dst[PATH_MAX];
+        if (fmt_path(dst, sizeof dst, "%s/%s", dstroot, rel) < 0) { rc = -1; break; }
+        if (op == 'D') {
+            char *const rm[] = { "/usr/bin/rm", "-rf", dst, NULL };
+            run_wait(rm);
+            continue;
+        }
+        if (portable_copy(filesdir, rel, dstroot) != 0) {
+            fprintf(stderr, "unpack: cannot apply /%s\n", rel);
+            rc = -1;
+            break;
+        }
+        if (getenv("MC_SHIP_DEBUG")) fprintf(stderr, "apply: %c %s\n", op, rel);
+    }
+    fclose(f);
+    return rc;
+}
+
+int do_ship_portable(const char *id, const char *out) {
+    if (!valid_name(id)) {
+        fprintf(stderr, "minicontainer: ship: invalid container id\n");
+        return 1;
+    }
+    char dir[PATH_MAX], f[PATH_MAX], cfg[PATH_MAX], rootfs[PATH_MAX], image[BUF_SIZE_MEDIUM] = "";
+    snprintf(dir, sizeof dir, "%s/%s", ship_state_base(), id);
+    fmt_path(cfg, sizeof cfg, "%s/config", dir);
+    if (access(cfg, R_OK) != 0) {
+        fprintf(stderr, "minicontainer: ship: no container '%s' with a saved config\n", id);
+        return 1;
+    }
+    fmt_path(f, sizeof f, "%s/rootfs", dir);
+    if (read_small(f, rootfs, sizeof rootfs) < 0 || access(rootfs, F_OK) != 0) {
+        fprintf(stderr, "minicontainer: ship: container '%s' has no rootfs on disk\n", id);
+        return 1;
+    }
+    {   /* image= is the base this container was made from */
+        FILE *c = fopen(cfg, "r");
+        char line[BUF_SIZE_LARGE];
+        while (c && fgets(line, sizeof line, c)) {
+            if (strncmp(line, "image=", 6) == 0) {
+                size_t l = strlen(line + 6);
+                while (l && (line[6 + l - 1] == '\n' || line[6 + l - 1] == '\r')) l--;
+                snprintf(image, sizeof image, "%.*s", (int)l, line + 6);
+            }
+        }
+        if (c) fclose(c);
+    }
+    char base[PATH_MAX];
+    if (!image[0] || img_rootfs(image, base, sizeof base) != 0 || access(base, F_OK) != 0) {
+        fprintf(stderr, "minicontainer: ship --portable: '%s' has no base image in the store here.\n"
+                        "  A portable bundle needs the base to compute what changed.\n"
+                        "  Pull it first (minicontainer pull %s), or pack the whole container.\n",
+                id, image[0] ? image : "<image>");
+        return 1;
+    }
+
+    /* The pristine image is what we diff against. Images keep that manifest from
+     * the moment they land (img.c); a container made with --image shares the
+     * image rootfs, so without it there is no way to tell user files apart. */
+    char imgdir[PATH_MAX], man[PATH_MAX];
+    snprintf(imgdir, sizeof imgdir, "%s", base);
+    {
+        char *slash = strrchr(imgdir, '/');
+        if (slash) *slash = 0;
+    }
+    fmt_path(man, sizeof man, "%s/manifest", imgdir);
+    int shared = (strcmp(rootfs, base) == 0);
+    struct mc_manifest *mb = NULL, *mc = NULL;
+    if (mc_manifest_load(man, &mb) != 0) {
+        if (shared) {
+            fprintf(stderr,
+                    "minicontainer: ship --portable: this container runs directly on the image\n"
+                    "  rootfs, and the image has no recorded clean copy to compare with.\n"
+                    "  Pull the image once more (minicontainer pull %s) so it is recorded, then\n"
+                    "  pack again - or pack the whole container (without --portable).\n", image);
+            return 1;
+        }
+        if (mc_manifest_build(base, &mb) < 0) {
+            fprintf(stderr, "minicontainer: ship --portable: cannot read the base image\n");
+            return 1;
+        }
+        mc_manifest_save(mb, man);            /* remember it for next time */
+    }
+    struct portable_list pl;
+    memset(&pl, 0, sizeof pl);
+    if (mc_manifest_build(rootfs, &mc) < 0) {
+        fprintf(stderr, "minicontainer: ship --portable: cannot read the rootfs\n");
+        mc_manifest_free(mb);
+        mc_manifest_free(mc);
+        return 1;
+    }
+    int drc = mc_manifest_diff(mb, mc, pl_collect, &pl);
+    mc_manifest_free(mb);
+    mc_manifest_free(mc);
+    if (drc < 0 || pl.err) {
+        fprintf(stderr, "minicontainer: ship --portable: cannot compute the delta\n");
+        pl_free(&pl);
+        return 1;
+    }
+
+    char stage[] = "/var/tmp/mc-ship-XXXXXX";
+    if (!mkdtemp(stage)) {
+        fprintf(stderr, "minicontainer: ship: mkdtemp: %s\n", strerror(errno));
+        pl_free(&pl);
+        return 1;
+    }
+    char cdir[PATH_MAX], ccfg[PATH_MAX], cargv[PATH_MAX], drstage[PATH_MAX], dlist[PATH_MAX];
+    fmt_path(cdir, sizeof cdir, "%s/container", stage);
+    fmt_path(ccfg, sizeof ccfg, "%s/config", cdir);
+    fmt_path(cargv, sizeof cargv, "%s/argv", cdir);
+    fmt_path(drstage, sizeof drstage, "%s/rootfs", cdir);
+    fmt_path(dlist, sizeof dlist, "%s/delta.list", cdir);
+    int rc = 1;
+    if (ship_mkdirs(drstage) != 0 || ship_cp(cfg, ccfg) != 0) {
+        fprintf(stderr, "minicontainer: ship: cannot stage the container\n");
+        goto out;
+    }
+    {
+        char srcargv[PATH_MAX];
+        fmt_path(srcargv, sizeof srcargv, "%s/argv", dir);
+        if (access(srcargv, R_OK) == 0) ship_cp(srcargv, cargv);
+    }
+    {
+        char srccmd[PATH_MAX], dstcmd[PATH_MAX];
+        fmt_path(srccmd, sizeof srccmd, "%s/cmd", dir);
+        fmt_path(dstcmd, sizeof dstcmd, "%s/cmd", cdir);
+        if (access(srccmd, R_OK) == 0) ship_cp(srccmd, dstcmd);
+    }
+    {   /* delta.list + the files it names */
+        FILE *lf = fopen(dlist, "w");
+        if (!lf) { fprintf(stderr, "minicontainer: ship: cannot write the delta list\n"); goto out; }
+        for (size_t i = 0; i < pl.n; i++) {
+            fprintf(lf, "%s\n", pl.v[i]);
+            if (pl.v[i][0] != 'D')
+                if (portable_copy(rootfs, pl.v[i] + 2, drstage) != 0) {
+                    fprintf(stderr, "minicontainer: ship: cannot copy /%s\n", pl.v[i] + 2);
+                    fclose(lf);
+                    goto out;
+                }
+        }
+        fclose(lf);
+    }
+    char ctar[PATH_MAX];
+    fmt_path(ctar, sizeof ctar, "%s/container.tar", stage);
+    {
+        char *const tav[] = { "/usr/bin/tar", "-cf", ctar, "-C", cdir,
+                              "--numeric-owner", "--xattrs", "--xattrs-include=*", ".", NULL };
+        if (run_wait(tav) != 0) {
+            fprintf(stderr, "minicontainer: ship: cannot archive the delta\n");
+            goto out;
+        }
+    }
+    char hex[65] = "", buf[BUF_SIZE_XLARGE];
+    {
+        char *const sh[] = { "/usr/bin/sha256sum", ctar, NULL };
+        if (run_capture(sh, buf, sizeof buf) != 0 || strlen(buf) < 64) {
+            fprintf(stderr, "minicontainer: ship: cannot hash container.tar\n");
+            goto out;
+        }
+        memcpy(hex, buf, 64);
+        hex[64] = 0;
+    }
+    struct stat st;
+    long long sz = (stat(ctar, &st) == 0) ? (long long)st.st_size : 0;
+    char ts[BUF_SIZE_SMALL];
+    time_t now = time(NULL);
+    struct tm tmv;
+    gmtime_r(&now, &tmv);
+    strftime(ts, sizeof ts, "%Y-%m-%dT%H:%M:%SZ", &tmv);
+    char mpath[PATH_MAX], mbuf[BUF_SIZE_XLARGE];
+    fmt_path(mpath, sizeof mpath, "%s/manifest.json", stage);
+    snprintf(mbuf, sizeof mbuf,
+             "{\n  \"kind\": \"portable\",\n  \"name\": \"%s\",\n  \"base\": \"%s\",\n"
+             "  \"arch\": \"%s\",\n  \"sha256\": \"%s\",\n  \"size\": %lld,\n"
+             "  \"created\": \"%s\"\n}\n",
+             id, image, MC_ARCH, hex, sz, ts);
+    write_file(mpath, mbuf);
+    {
+        char *const tav2[] = { "/usr/bin/tar", "-czf", (char *)out, "-C", stage, ".", NULL };
+        if (run_wait(tav2) != 0) {
+            fprintf(stderr, "minicontainer: ship: cannot write %s\n", out);
+            goto out;
+        }
+    }
+    printf("ship: portable bundle %s -> %s\n", id, out);
+    printf("      base image: %s (the other machine fetches its own %s build)\n", image, MC_ARCH);
+    printf("      files carried: %zu (changed or added by this container)\n", pl.n);
+    rc = 0;
+out:
+    {
+        char *const r[] = { "/usr/bin/rm", "-rf", stage, NULL };
+        run_wait(r);
+    }
+    pl_free(&pl);
+    return rc;
 }
 
 int do_ship_container(const char *id, const char *out) {
@@ -489,6 +808,95 @@ int do_ship_unpack(const char *bundle) {
         char *const r[] = { "/usr/bin/rm", "-rf", stage, NULL };
         run_wait(r);
         return do_import(bundle, NULL);         /* no manifest: let import explain */
+    }
+    if (strcmp(m.kind, "portable") == 0) {
+        /* Base image for THIS machine + the delta the bundle carries. */
+        char base[PATH_MAX];
+        if (!m.base[0] || img_rootfs(m.base, base, sizeof base) != 0 || access(base, F_OK) != 0) {
+            printf("unpack: this bundle needs the base image '%s' for %s; fetching it once\n",
+                   m.base, MC_ARCH);
+            char *const pv[] = { (char *)"/usr/local/bin/minicontainer", (char *)"pull",
+                                 (char *)m.base, NULL };
+            if (run_wait(pv) != 0 || img_rootfs(m.base, base, sizeof base) != 0 ||
+                access(base, F_OK) != 0) {
+                fprintf(stderr, "minicontainer: unpack: base image '%s' is not here and could not be"
+                                " pulled.\n  Get it once:  minicontainer pull %s\n", m.base, m.base);
+                char *const r[] = { "/usr/bin/rm", "-rf", stage, NULL };
+                run_wait(r);
+                return 1;
+            }
+        }
+        char cdir[PATH_MAX], delta[PATH_MAX], ctar[PATH_MAX];
+        fmt_path(cdir, sizeof cdir, "%s/container", stage);
+        fmt_path(delta, sizeof delta, "%s/delta-files", stage);
+        fmt_path(ctar, sizeof ctar, "%s/container.tar", stage);
+        if (ship_mkdirs(cdir) != 0) {
+            char *const r[] = { "/usr/bin/rm", "-rf", stage, NULL };
+            run_wait(r);
+            return 1;
+        }
+        {
+            char *const tx[] = { "/usr/bin/tar", "-xf", ctar, "-C", cdir,
+                                 "--numeric-owner", "--xattrs", "--xattrs-include=*", NULL };
+            if (run_wait(tx) != 0) {
+                fprintf(stderr, "minicontainer: unpack: extraction failed\n");
+                char *const r[] = { "/usr/bin/rm", "-rf", stage, NULL };
+                run_wait(r);
+                return 1;
+            }
+        }
+        {   /* keep the delta files aside, then lay the native base under them */
+            char d0[PATH_MAX];
+            fmt_path(d0, sizeof d0, "%s/rootfs", cdir);
+            if (rename(d0, delta) != 0) {
+                char *const cp[] = { "/usr/bin/cp", "-a", d0, delta, NULL };
+                if (run_wait(cp) != 0) {
+                    fprintf(stderr, "minicontainer: unpack: cannot read the delta\n");
+                    char *const r[] = { "/usr/bin/rm", "-rf", stage, NULL };
+                    run_wait(r);
+                    return 1;
+                }
+                char *const rr[] = { "/usr/bin/rm", "-rf", d0, NULL };
+                run_wait(rr);
+            }
+            char *const cp[] = { "/usr/bin/cp", "-a", base, d0, NULL };
+            if (run_wait(cp) != 0) {
+                fprintf(stderr, "minicontainer: unpack: cannot copy the base image\n");
+                char *const r[] = { "/usr/bin/rm", "-rf", stage, NULL };
+                run_wait(r);
+                return 1;
+            }
+            if (portable_apply(cdir, delta, d0) != 0) {
+                fprintf(stderr, "minicontainer: unpack: cannot apply the delta\n");
+                char *const r[] = { "/usr/bin/rm", "-rf", stage, NULL };
+                run_wait(r);
+                return 1;
+            }
+        }
+        /* native again: the base is this machine's own build */
+        {
+            char cfgp[PATH_MAX];
+            fmt_path(cfgp, sizeof cfgp, "%s/config", cdir);
+            ship_cfg_set(cfgp, "emulate", "0");
+        }
+        {   /* Hand the shared install path a complete container.tar: it checks the
+             * hash, extracts it, then moves rootfs/ into place. */
+            char *const r2[] = { "/usr/bin/rm", "-rf", delta, NULL };
+            run_wait(r2);
+            char *const ht[] = { "/usr/bin/tar", "-cf", ctar, "-C", cdir,
+                                 "--numeric-owner", "--xattrs", "--xattrs-include=*", ".", NULL };
+            if (run_wait(ht) != 0) {
+                fprintf(stderr, "minicontainer: unpack: cannot repack the composed rootfs\n");
+                char *const r[] = { "/usr/bin/rm", "-rf", stage, NULL };
+                run_wait(r);
+                return 1;
+            }
+            char hb[BUF_SIZE_XLARGE];
+            char *const sh[] = { "/usr/bin/sha256sum", ctar, NULL };
+            if (run_capture(sh, hb, sizeof hb) == 0 && strlen(hb) >= 64)
+                snprintf(m.sha, sizeof m.sha, "%.64s", hb);
+        }
+        snprintf(m.kind, sizeof m.kind, "container");   /* the rest of the install path is the same */
     }
     if (strcmp(m.kind, "container") != 0) {
         char *const r[] = { "/usr/bin/rm", "-rf", stage, NULL };
@@ -665,12 +1073,24 @@ int do_ship_inspect(const char *bundle) {
             fprintf(stderr, "minicontainer: inspect: no manifest.json in %s\n", bundle);
         } else {
             printf("file:    %s\n", bundle);
-            printf("kind:    %s\n", strcmp(m.kind, "container") == 0
+            int portable = strcmp(m.kind, "portable") == 0;
+            printf("kind:    %s\n", portable ? "portable container (base image + your files)"
+                                    : strcmp(m.kind, "container") == 0
                                        ? "container (files + settings)" : "image (a program)");
             printf("name:    %s\n", m.name);
+            if (portable) printf("base:    %s\n", m.base[0] ? m.base : "(not recorded)");
             printf("arch:    %s\n", m.arch[0] ? m.arch : "(not recorded)");
             printf("created: %s\n", m.created[0] ? m.created : "(not recorded)");
-            if (strcmp(m.kind, "container") == 0) {
+            if (portable) {
+                printf("\ninside container.tar:\n");
+                printf("  config      the saved run settings\n");
+                printf("  delta.list  what this container added, changed or removed\n");
+                printf("  rootfs/     only those files - the base comes from the target\n");
+                printf("\nthe other machine needs the base image '%s' for its own CPU\n"
+                       "  (it pulls it once, then unpacks): minicontainer ship --unpack %s\n",
+                       m.base, bundle);
+                rc = 0;
+            } else if (strcmp(m.kind, "container") == 0) {
                 printf("\ninside container.tar:\n");
                 printf("  config    the saved run settings (network, ram, cpu, ports, mounts)\n");
                 printf("  argv      the command the container runs\n");
