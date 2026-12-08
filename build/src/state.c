@@ -1,7 +1,6 @@
 /* state.c — ps/stats/stop/rm: quan ly qua state dir + cgroupfs, khong daemon */
 #include "common.h"
 
-static int pid_running(int pid);
 
 static int state_cgdir_valid(const char *path) {
     size_t base = strlen(CGROUP_BASE);
@@ -722,15 +721,6 @@ int do_rm(const char *id, int force) {
 }
 
 /* ---- P0.3: gc — reconcile state left behind by kill -9 / power loss ---- */
-
-static int pid_running(int pid) {
-    if (pid <= 0) return 0;
-    char p[BUF_SIZE_SMALL], buf[BUF_SIZE_MEDIUM];
-    snprintf(p, sizeof p, "/proc/%d/stat", pid);
-    if (read_small(p, buf, sizeof buf) < 0) return 0;
-    char *e = strrchr(buf, ')');
-    return e && e[1] == ' ' && e[2] && e[2] != 'Z';
-}
 
 /* Remove one state dir if nothing in it is alive. Returns 1 if it was stale. */
 static int gc_state(const char *name, int dry) {

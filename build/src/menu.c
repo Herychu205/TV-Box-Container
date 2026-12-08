@@ -768,9 +768,15 @@ static void ui_act_create(struct ui_cfg *c) {
         return;
     char *a[32];
     int n = 0;
+    /* No command given: there is nothing to run, so the container would exit the
+     * instant it starts. Hold it open with a shell loop and enter it - "create a
+     * container" means "create it and put me inside". */
+    int hold = (cmd[0] == 0);
+    if (hold) snprintf(cmd, sizeof cmd, "%s", "/bin/sh -c 'while :; do sleep 3600; done'");
+    int det = atoi(detach) || hold;
     a[n++] = (char *)ui_self();
     a[n++] = (char *)"run";
-    if (atoi(detach)) a[n++] = (char *)"-d";
+    if (det) a[n++] = (char *)"-d";
     a[n++] = (char *)"--name";  a[n++] = f.name;
     a[n++] = (char *)"--image"; a[n++] = f.image;
     a[n++] = (char *)"--ram";   a[n++] = f.ram;
@@ -792,7 +798,7 @@ static void ui_act_create(struct ui_cfg *c) {
     ui_run(a);
     /* Created and running? Offer to go inside, the way `conda create -n x` then
      * `conda activate x` would. Leaving the shell keeps it running. */
-    if (f.detach && ui_container_alive(f.name)) {
+    if (det && ui_container_alive(f.name)) {
         char status2[64];
         ui_status(status2, sizeof status2);
         char title[160];
@@ -802,8 +808,8 @@ static void ui_act_create(struct ui_cfg *c) {
             "Leave it running and go back to the menu",
         };
         int sel = 0;
-        if (ui_menu(title, opts, NULL, 2, &sel, UI_KEYS, status2) == 0)
-            ui_enter_container(f.name);
+        if (hold || ui_menu(title, opts, NULL, 2, &sel, UI_KEYS, status2) == 0)
+            ui_enter_container(f.name);      /* create -> enter, one step */
     }
 }
 
@@ -860,9 +866,7 @@ static int ui_container_alive(const char *id) {
     char f[PATH_MAX], buf[64];
     snprintf(f, sizeof f, "%s/%s/pid", ui_state_base(), id);
     if (read_small(f, buf, sizeof buf) < 0) return 0;
-    pid_t pid = (pid_t)atoi(buf);
-    if (pid <= 0 || kill(pid, 0) != 0) return 0;
-    return 1;
+    return pid_running((pid_t)atoi(buf));
 }
 
 static void ui_enter_container(const char *id) {
@@ -1573,8 +1577,8 @@ static void ui_act_help(void) {
                          "2  Create a container",
                          "   one form: image, name, ram, cpu, network, ports, volume,",
                          "   command, detach. left/right changes, enter edits, then Create",
-                         "   runs exactly that (and saves it as the new defaults). When it",
-                         "   runs you are asked whether to enter it right away.",
+                         "   runs exactly that (and saves it as the new defaults). With no",
+                         "   command it holds the container open and puts you inside it.",
                          "",
                          "3  Run (saved settings)",
                          "   runs the saved defaults again without asking anything.",

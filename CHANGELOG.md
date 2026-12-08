@@ -3,6 +3,31 @@
 All measured numbers refer to the environment recorded in
 [progress/VERIFICATION_LOG.md](progress/VERIFICATION_LOG.md). Hardware-only claims are marked.
 
+## 2.3.2 — 2026-12-07
+
+Tạo container xong là **vào luôn bên trong nó**, và không còn thông báo sai kiểu
+"cannot open namespace" / "has no /bin/sh".
+
+### Fixed
+
+- **Create → vào ngay**: khi ô `command` để trống, container sẽ chết ngay lập tức (image CMD như
+  `/bin/sh` đọc /dev/null) nên bước "Enter it" hỏng. Menu giờ giữ container mở bằng
+  `/bin/sh -c 'while :; do sleep 3600; done'` và **exec thẳng vào shell** — xong bước Create là bạn
+  đang ở trong container, `exit` ra thì nó vẫn chạy.
+- **Zombie bị coi là "đang chạy"**: `kill(pid,0)` vẫn trả 0 với tiến trình đã chết (zombie), nên
+  `ps`/menu/shell nói nhầm. Thêm `pid_running()` đọc `/proc/<pid>/stat` và loại `Z`/`X`; dùng chung
+  cho `ps`, `gc`, menu và `shell`. `state.c` bỏ bản sao riêng.
+- **Thông báo đúng khi container đã thoát**: thay `cannot open namespace of 'x': No such file or
+  directory` bằng `container 'x' exited before the shell could start: …`, và `shell` kiểm tra
+  `pid_running` trước khi thử mở namespace.
+
+### Tests
+
+- `test.sh` **P4.9**: container one-shot (`/bin/true`) → `shell` báo `is not running`, `ps` báo
+  `STOPPED` (không còn lỗi namespace).
+- `build/ci-enter-repro.sh` (CI, `workflow_dispatch`) thêm phần **create flow**: mở menu → Create →
+  phải tự vào và in `CREATE-MARKER`, sau đó container vẫn RUNNING.
+
 ## 2.3.1 — 2026-12-07
 
 Sửa lỗi "bấm Enter it không vào" do chính bản 2.3.0 gây ra, tìm bằng pty repro chạy trên box.

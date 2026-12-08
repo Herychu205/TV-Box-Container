@@ -269,3 +269,21 @@ int elf_arch(const char *path, char *out, size_t n) {
     snprintf(out, n, "%s", name);
     return 0;
 }
+
+/* A pid that is a zombie still answers kill(pid, 0), which made "is the container
+ * still running" lie right after a one-shot process exited. */
+int pid_running(pid_t pid) {
+    if (pid <= 0) return 0;
+    char path[64], buf[512];
+    snprintf(path, sizeof path, "/proc/%d/stat", (int)pid);
+    FILE *f = fopen(path, "r");
+    if (!f) return 0;
+    size_t n = fread(buf, 1, sizeof buf - 1, f);
+    fclose(f);
+    if (n == 0) return 0;
+    buf[n] = 0;
+    char *rp = strrchr(buf, ')');           /* the state letter follows the comm */
+    if (!rp || rp[1] != ' ') return 0;
+    char st = rp[2];
+    return st != 'Z' && st != 'X';
+}

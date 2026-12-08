@@ -658,6 +658,13 @@ t "P4.8 shell: extra arguments run that command instead" sh -c "$MC shell $SHID 
 t "P4.8 shell: a stopped container is refused with a hint" sh -c "$MC stop $SHID >/dev/null 2>&1; $MC shell $SHID </dev/null 2>&1 | grep -q 'is not running'"
 $MC rm -f $SHID >/dev/null 2>&1
 
+echo "=== P4.9: a one-shot container is reported as not running ==="
+ONESHOT=one$$; $MC run -d --name $ONESHOT --rootfs $BR /bin/true >/dev/null 2>&1
+sleep 1
+t "P4.9 shell: a container whose process exited is refused (not a namespace error)" sh -c "$MC shell $ONESHOT </dev/null 2>&1 | grep -q 'is not running'"
+t "P4.9 ps: the same container shows as STOPPED, not RUNNING" sh -c "$MC ps | grep $ONESHOT | grep -q STOPPED"
+$MC rm -f $ONESHOT >/dev/null 2>&1
+
 echo "=== leak ==="
 t "mount leak = 0" sh -c "! mount | grep -Fq '$BR/' && ! mount | grep -Fq '$ALP/'"
 echo "=== T7 latency (assert <500ms) ==="

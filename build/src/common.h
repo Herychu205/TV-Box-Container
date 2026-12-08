@@ -24,7 +24,7 @@
 #include <linux/seccomp.h>
 
 #define STACK_SIZE (1024 * 1024)
-#define MC_VERSION "2.3.1"
+#define MC_VERSION "2.3.2"
 
 /* Compile-time target arch/libc — used by `--version`, `check`, `sdk pack` and
  * the rootfs arch guard in run.c. Keep in sync with generate_seccomp.py. */
@@ -174,6 +174,7 @@ long parse_bytes(const char *s);
 int try_write_file(const char *path, const char *val);
 void write_file(const char *path, const char *val);
 int read_small(const char *path, char *buf, size_t n);
+int pid_running(pid_t pid);
 /* Read ELF e_machine of a file into out ("aarch64", "x86_64", ...).
  * Returns 0 on success, -1 if missing/not ELF/unknown arch. */
 int elf_arch(const char *path, char *out, size_t n);

@@ -229,7 +229,7 @@ int do_exec(const char *id, char **cmd) {
         if (ns[i].fd < 0) ok = 0;
     }
     if (!ok) {
-        fprintf(stderr, "cannot open namespace of '%s': %s\n", id, strerror(errno));
+        fprintf(stderr, "container '%s' exited before the shell could start: %s\n", id, strerror(errno));
         if (rootfd >= 0) close(rootfd);
         for (size_t i = 0; i < sizeof ns / sizeof ns[0]; i++)
             if (ns[i].fd >= 0) close(ns[i].fd);
@@ -309,8 +309,7 @@ int do_shell(const char *id, char **cmd) {
         return 1;
     }
     pid_t pid = atoi(buf);
-    snprintf(f, sizeof f, "/proc/%d/ns/pid", pid);
-    if (pid <= 0 || access(f, F_OK) != 0) {
+    if (!pid_running(pid)) {
         fprintf(stderr, "container '%s' is not running - start it first:\n"
                         "  minicontainer start %s\n", id, id);
         return 1;
@@ -356,7 +355,7 @@ int do_shell(const char *id, char **cmd) {
 
     /* Still alive? kill(0) needs no path: after do_exec this process sits in the
      * container's mount namespace, where /run/minicontainer does not exist. */
-    int still = init_pid > 0 && kill(init_pid, 0) == 0;
+    int still = pid_running(init_pid);
     if (rc != 0 && want_shell && !have_sh)
         fprintf(stderr,
                 "container '%s' has no /bin/sh, so there is no interactive shell.\n"
