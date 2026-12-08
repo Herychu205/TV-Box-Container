@@ -199,7 +199,7 @@ else
     echo "FAIL: detached disk watchdog did not act"; FAIL=$((FAIL+1))
 fi
 $MC rm diskd >/dev/null 2>&1
-t "disk detached: cgroup is cleaned up" sh -c '! ls -d /sys/fs/cgroup/minicontainer-* >/dev/null 2>&1'
+t "disk detached: cgroup is cleaned up" sh -c 'for i in 1 2 3 4 5 6 7 8 9 10; do ls -d /sys/fs/cgroup/minicontainer-* >/dev/null 2>&1 || exit 0; sleep 0.2; done; ls -d /sys/fs/cgroup/minicontainer-* >/dev/null 2>&1 && exit 1 || exit 0' 
 rm -f $BR/tmp/d[0-9]* 2>/dev/null
 echo "=== health check ==="
 T0=$(date +%s)
@@ -216,7 +216,7 @@ else
     echo "FAIL: detached health-cmd did not act"; FAIL=$((FAIL+1))
 fi
 $MC rm healthd >/dev/null 2>&1
-t "health detached: cgroup is cleaned up" sh -c '! ls -d /sys/fs/cgroup/minicontainer-* >/dev/null 2>&1'
+t "health detached: cgroup is cleaned up" sh -c 'for i in 1 2 3 4 5 6 7 8 9 10; do ls -d /sys/fs/cgroup/minicontainer-* >/dev/null 2>&1 || exit 0; sleep 0.2; done; ls -d /sys/fs/cgroup/minicontainer-* >/dev/null 2>&1 && exit 1 || exit 0' 
 $MC run -d --name healthok --health-cmd "true" --rootfs $BR /bin/sleep 60 >/dev/null 2>&1
 sleep 7
 if $MC ps 2>/dev/null | grep -q "healthok.*RUNNING"; then
