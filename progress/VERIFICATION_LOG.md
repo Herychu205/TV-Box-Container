@@ -2358,3 +2358,53 @@ Earlier the same day, CI `hardware-test` on the box (commit `519c03d`, run
   `minicontainer` inside -> `left app - it is still running`, back in the menu,
   container still RUNNING. `minicontainer shell app` with the marker line:
   marker never ran. Test container removed afterwards (`ps` empty).
+
+## 2026-12-08 (final) — terminal ownership after a container shell (`Stopped minicontainer`)
+
+- Reported on the box: `minicontainer` -> `1` -> `s` -> `minicontainer` inside ->
+  `left app - it is still running`, then `[1]+ Stopped minicontainer` and the host
+  prompt; the second `minicontainer` repeated it as `[2]+ Stopped`.
+- Cause: the container's `/bin/sh -i` turns on job control and makes its own
+  process group the tty's foreground group. After it exits, the menu process is
+  in the background, so `tcsetattr()` in `ui_begin()` raised `SIGTTOU` and the
+  shell stopped it. The same applies to `run` without `-d` when the command is
+  interactive (`/bin/sh -i`), which goes through `ui_run_capture()`.
+- Fix in `build/src/menu.c`: `ui_take_terminal()` — ignore `SIGTTOU`,
+  `tcsetpgrp(STDIN_FILENO, getpgrp())`, restore the handler — called after every
+  child that can own the terminal (`ui_run_p`, `ui_run_capture`,
+  `ui_enter_container`). `ui_enter_container` now also reports a failed `fork()`
+  instead of silently returning.
+- Binary `91b4d777…`, 321.480 B (gate 344.064), deployed to the box
+  (`sha256sum` matches). `smoke-ui` 17/0, `smoke-docker` 23/0, `smoke-sdk` 11/0.
+- pty on the box, exact user flow (cleaned transcript):
+
+```
+tvbox:~#minicontainer
+ What do you want to do?
+     1  Containers        list them, then open one
+ Containers
+entering app  (prompt: (app) tvbox:...)
+(app) tvbox:/ # minicontainer
+left app - it is still running  (stop: minicontainer stop app)
+ Containers                                  <- back in the list, not the host prompt
+ What do you want to do?                     <- q
+  bye.                                       <- q
+tvbox:~#minicontainer                        <- second run
+ What do you want to do?                     <- menu drawn again
+  bye.
+```
+
+  `stopped_lines=0`, `menu_screens=3`, `left_app=1`, `bye=2`.
+- Second pty case, Create with `detach=no` and command `/bin/sh -i`:
+
+```
+  $ run --name fgtest --image alpine-3.19 --ram 64M --cpu 50 --net host /bin/sh -i
+/ # exit
+  [exit 0]
+  -- press Enter to go back --
+ What do you want to do?
+  bye.
+```
+
+  `stopped_lines=0`, no `fgtest` left in `ps`. This exercises the new
+  `ui_take_terminal()` in `ui_run_capture()`.

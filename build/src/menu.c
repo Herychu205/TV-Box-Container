@@ -233,6 +233,20 @@ static void ui_pause(void) {
     }
 }
 
+/* A child that turned on job control (an interactive `sh -i`, for instance) made
+ * its own process group the terminal's foreground group. Once it is gone this
+ * process is in the background, so the tcsetattr() inside ui_begin() would raise
+ * SIGTTOU and stop the menu ("[1]+ Stopped minicontainer", dropped at the host
+ * prompt). Take the terminal back first, with SIGTTOU ignored for the call. */
+static void ui_take_terminal(void) {
+    struct sigaction ign, old;
+    memset(&ign, 0, sizeof ign);
+    ign.sa_handler = SIG_IGN;
+    sigaction(SIGTTOU, &ign, &old);
+    if (isatty(STDIN_FILENO)) tcsetpgrp(STDIN_FILENO, getpgrp());
+    sigaction(SIGTTOU, &old, NULL);
+}
+
 /* Run a child command at the real terminal, then come back to the menu. */
 static int ui_run_p(char *const *argv, int pause);
 static int ui_run_capture(char *const *argv, char *out, size_t outn, int pause);
@@ -261,6 +275,7 @@ static int ui_run_p(char *const *argv, int pause) {
     }
     printf("\n  [exit %d]\n", rc);
     fflush(stdout);
+    ui_take_terminal();
     if (ui_begin() != 0) return rc;
     if (pause || rc != 0) ui_pause();          /* always let the user read an error */
     return rc;
@@ -321,6 +336,7 @@ static int ui_run_capture(char *const *argv, char *out, size_t outn, int pause) 
     if (p > 0) { int st = 0; while (waitpid(p, &st, 0) < 0 && errno == EINTR) {} rc = WIFEXITED(st) ? WEXITSTATUS(st) : 1; }
     printf("\n  [exit %d]\n", rc);
     fflush(stdout);
+    ui_take_terminal();
     if (ui_begin() != 0) return rc;
     if (pause) ui_pause();
     return rc;
@@ -1246,19 +1262,24 @@ static void ui_enter_container(const char *id, const char *note) {
         fprintf(stderr, "  cannot start the shell for %s: %s\n", id, strerror(errno));
         _exit(127);
     }
+    if (p < 0) {
+        printf("\n  cannot start the shell for %s: %s\n", id, strerror(errno));
+        fflush(stdout);
+    }
     /* While the shell owns the terminal, Ctrl-C belongs to it, not to us. */
     struct sigaction ign, old_int, old_quit;
     memset(&ign, 0, sizeof ign);
     ign.sa_handler = SIG_IGN;
     sigaction(SIGINT, &ign, &old_int);
     sigaction(SIGQUIT, &ign, &old_quit);
-    int rc = 1;
+    int rc = (p < 0) ? 127 : 1;
     if (p > 0) {
         int st = 0;
         while (waitpid(p, &st, 0) < 0 && errno == EINTR) {}
         rc = WIFEXITED(st) ? WEXITSTATUS(st) : 1;
     }
     sigaction(SIGQUIT, &old_quit, NULL);
+    ui_take_terminal();
     /* `exit`, Ctrl-D, or `minicontainer` inside the container lands here: back
      * in the menu, not at the host prompt. ui_begin() re-installs SIGINT. */
     if (ui_begin() != 0) { sigaction(SIGINT, &old_int, NULL); return; }
