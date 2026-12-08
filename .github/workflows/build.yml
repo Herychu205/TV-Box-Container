@@ -79,12 +79,15 @@ jobs:
   # Kiem tra tren phan cung that (TV Box S905W) qua self-hosted runner. Mac dinh TAT de
   # run tren GitHub-hosted luon xanh; bat bang repo variable MC_HARDWARE_TESTS=true khi
   # runner aarch64 online va da `install -m755 minicontainer /usr/local/bin/` tren box.
+  # Chi chay khi tag release (hoac bam tay workflow_dispatch): test.sh tao/xoa ~17
+  # container tren box, chay moi push thi menu cua nguoi dung nhap nhay lien tuc.
   hardware-test:
     runs-on: [self-hosted, linux, aarch64]
     needs: build
     if: >-
-      vars.MC_HARDWARE_TESTS == 'true' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') &&
-      (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/'))
+      vars.MC_HARDWARE_TESTS == 'true' &&
+      ((github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')) ||
+       github.event_name == 'workflow_dispatch')
     steps:
       - uses: actions/checkout@v4
       # Install the binary built from THIS commit, otherwise the runner silently

@@ -684,26 +684,11 @@ static void ui_act_containers(struct ui_cfg *c) {
         ui_status(status, sizeof status);
 
         if (n == 0) {
-            /* Nothing to manage: never open an action menu that needs an id. */
-            static const char *const label[] = {
-                "Create a container",
-                "Run a container (saved settings)",
-                "Open the image store",
-                "Doctor",
-            };
-            static const char *const help[] = {
-                "one form: image, name, ram, cpu, network, ports, volume, command",
-                "uses the defaults from Settings",
-                "pull or build an image first if the store is empty",
-                "check the machine before creating anything",
-            };
-            int r = ui_menu("Containers  -  none yet", label, help, 4, &sel, UI_KEYS, status);
-            ui_sel[ui_depth] = sel;
-            if (r < 0) return;
-            if (r == 0) ui_act_create(c);
-            else if (r == 1) ui_act_run_saved(c);
-            else if (r == 2) ui_act_images(c);
-            else ui_act_doctor(c);
+            /* Nothing to list, so the only useful next step is Create. If the
+             * user backs out of the form, go to the main menu - re-opening the
+             * form would trap them. */
+            ui_act_create(c);
+            if (ui_count_containers(NULL) == 0) return;
             continue;
         }
 
@@ -1853,8 +1838,7 @@ static void ui_act_help(void) {
         ui_text_page("What each menu entry does",
                      (const char *const[]){
                          "1  Containers",
-                         "   the store manager. With nothing to manage it offers Create, Run,",
-                         "   Images and Doctor instead of opening an empty action menu.",
+                         "   the list of containers. With none it opens Create directly.",
                          "   Pick a container to see its saved config (image, network, ip,",
                          "   ram, cpu, pids, restart, hostname), then Actions: logs, stats,",
                          "   inspect, start/stop/restart, remove, Enter it (a shell inside),",
@@ -1960,7 +1944,7 @@ int do_menu(int argc, char **argv) {
         return 1;
     }
     static const char *const label[] = {
-        "Containers        list, enter shell, logs, stats, start/stop/rm",
+        "Containers        list them, then open one",
         "Create a container",
         "Quick Run         run the saved Settings defaults",
         "Images            catalog, pull, build, local store",
@@ -1972,7 +1956,7 @@ int do_menu(int argc, char **argv) {
         "Quit",
     };
     static const char *const help[] = {
-        "pick a container: details, then shell/logs/stats/stop/rm",
+        "enter - details, s - shell; with none, it opens Create",
         "one form: image, name, ram, cpu, network, ports, volume, command",
         "same as Create without the form; uses the saved Settings",
         "pull an image, build one, or see what is already stored",

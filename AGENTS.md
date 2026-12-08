@@ -11,7 +11,7 @@
 > `smoke-docker.sh` 23 check + `smoke-sdk.sh` 11 check không cần root, chạy trên CI.
 > Binary musl aarch64 **329.584 B**, sha256 `d843dc53…` (TUI toàn màn hình, đã bỏ compose/update), gate CI **344.064 B (336 KiB)**; x86_64 glibc harness
 > 1.217.984 B · `/dev/watchdog` reset thật đã kiểm · journald thật · 4 arch build dưới gate
-> · ship container 2 chiều laptop↔box · demo ML hai chiều · CI GitHub xanh, hardware-test chạy trên box;
+> · ship container 2 chiều laptop↔box · demo ML hai chiều · CI GitHub xanh, hardware-test chạy trên box khi tag release (hoặc `workflow_dispatch`);
 > việc còn lại: soak xong + Ctrl-C 20 lần + tag/release v2.2.0.
 
 ## 1. Thứ tự đọc (khoảng 25 phút)
