@@ -363,10 +363,14 @@ struct ui_cfg {
     int detach;
 };
 
+static struct ui_cfg *ui_cfg_ptr;    /* the menu's live settings (image picker) */
+
 static const char *ui_conf_path(void) {
     const char *p = getenv("MC_UI_CONF");
     return (p && *p) ? p : UI_CONF_DEFAULT;
 }
+
+static int ui_name_ok(const char *s);      /* defined below, used when loading */
 
 static void ui_cfg_defaults(struct ui_cfg *c) {
     memset(c, 0, sizeof *c);
@@ -400,6 +404,9 @@ static void ui_cfg_load(struct ui_cfg *c) {
         else if (!strcmp(line, "detach")) c->detach = atoi(v) != 0;
     }
     fclose(f);
+    /* A name saved before names were validated (or edited by hand) must not
+     * block Create: fall back to the default instead of failing every run. */
+    if (!ui_name_ok(c->name)) snprintf(c->name, sizeof c->name, "app");
 }
 
 /* mkdir -p for the config directory (no external command needed). */
@@ -462,9 +469,12 @@ static void ui_field_change(struct uifield *f, int dir) {
 
 /* Render fields + one action row. 0 = action chosen, -1 = back. */
 
+static int ui_pick_image(char *value, size_t vlen);   /* defined after the inventory */
+static void ui_act_images(struct ui_cfg *c);
+
 static int ui_form_keys(const char *title, struct uifield *f, int nf, const char *action,
-                        const char *hint, const char *status, const char *keys) {
-    int sel = 0;
+                        const char *hint, const char *status, const char *keys, int start_sel) {
+    int sel = start_sel;
     for (;;) {
         ui_header(status);
         printf("\n %s\n\n", title);
@@ -500,6 +510,8 @@ static int ui_form_keys(const char *title, struct uifield *f, int nf, const char
                 char v[UI_LINE];
                 if (ui_ask(f[sel].label, f[sel].value, v, sizeof v) == 0)
                     snprintf(f[sel].value, f[sel].vlen, "%s", v);
+            } else if (f[sel].kind == 5) {
+                ui_pick_image(f[sel].value, f[sel].vlen);
             } else {
                 ui_field_change(&f[sel], 1);
             }
@@ -507,10 +519,10 @@ static int ui_form_keys(const char *title, struct uifield *f, int nf, const char
     }
 }
 
-/* The usual form: standard key line. */
+/* The usual form: standard key line. start_sel = row to focus first. */
 static int ui_form(const char *title, struct uifield *f, int nf, const char *action,
-                   const char *hint, const char *status) {
-    return ui_form_keys(title, f, nf, action, hint, status, UI_KEYS_FORM);
+                   const char *hint, const char *status, int start_sel) {
+    return ui_form_keys(title, f, nf, action, hint, status, UI_KEYS_FORM, start_sel);
 }
 
 /* --------------------------------------------------------------- inventory */
@@ -583,6 +595,24 @@ static int ui_list_containers(char names[][64], char states[][16], char cmds[][9
         n++;
     }
     closedir(d);
+    /* readdir order changes as containers come and go; sort so a row keeps its
+     * place while you look at it. */
+    for (int i = 1; i < n; i++) {
+        char tn[64], ts[16], tc[96];
+        snprintf(tn, sizeof tn, "%s", names[i]);
+        snprintf(ts, sizeof ts, "%s", states[i]);
+        snprintf(tc, sizeof tc, "%s", cmds[i]);
+        int j = i - 1;
+        while (j >= 0 && strcmp(names[j], tn) > 0) {
+            snprintf(names[j + 1], 64, "%s", names[j]);
+            snprintf(states[j + 1], 16, "%s", states[j]);
+            snprintf(cmds[j + 1], 96, "%s", cmds[j]);
+            j--;
+        }
+        snprintf(names[j + 1], 64, "%s", tn);
+        snprintf(states[j + 1], 16, "%s", ts);
+        snprintf(cmds[j + 1], 96, "%s", tc);
+    }
     return n;
 }
 
@@ -604,7 +634,68 @@ static int ui_list_images(char names[][64], char archs[][16], int max) {
         n++;
     }
     closedir(d);
+    for (int i = 1; i < n; i++) {
+        char tn[64], ta[16];
+        snprintf(tn, sizeof tn, "%s", names[i]);
+        snprintf(ta, sizeof ta, "%s", archs[i]);
+        int j = i - 1;
+        while (j >= 0 && strcmp(names[j], tn) > 0) {
+            snprintf(names[j + 1], 64, "%s", names[j]);
+            snprintf(archs[j + 1], 16, "%s", archs[j]);
+            j--;
+        }
+        snprintf(names[j + 1], 64, "%s", tn);
+        snprintf(archs[j + 1], 16, "%s", ta);
+    }
     return n;
+}
+
+/* Pick an image from the store with up/down/enter - no typing a ref by hand.
+ * The last row opens Images for pull/build, then comes back to this list. */
+static int ui_pick_image(char *value, size_t vlen) {
+    for (;;) {
+        char names[UI_ITEMS][64], archs[UI_ITEMS][16];
+        int nimg = ui_list_images(names, archs, UI_ITEMS);
+        static char row[UI_ITEMS + 2][UI_LINE];
+        static const char *rows[UI_ITEMS + 2];
+        static const char *helps[UI_ITEMS + 2];
+        static const char *vals[UI_ITEMS + 2];
+        int n = 0, cur = -1, more;
+        int in_store = 0;
+        for (int i = 0; i < nimg; i++) if (!strcmp(names[i], value)) in_store = 1;
+        if (value[0] && !in_store) {
+            snprintf(row[n], UI_LINE, "%s   (not in the store)", value);
+            rows[n] = row[n];
+            helps[n] = "kept as typed - pull it from Images, or pick one below";
+            vals[n] = value;
+            cur = n++;
+        }
+        for (int i = 0; i < nimg && n < UI_ITEMS; i++) {
+            snprintf(row[n], UI_LINE, "%-28s %s", names[i], archs[i][0] ? archs[i] : "-");
+            rows[n] = row[n];
+            helps[n] = "in the store - used as-is";
+            vals[n] = names[i];
+            if (!strcmp(names[i], value)) cur = n;
+            n++;
+        }
+        more = n;
+        rows[n] = "Get more images  (pull or build)";
+        helps[n] = "opens Images; the list here is refreshed when you come back";
+        vals[n] = NULL;
+        n++;
+        char status[64];
+        ui_status(status, sizeof status);
+        int sel = cur >= 0 ? cur : 0;
+        int r = ui_menu("Pick an image", rows, helps, n, &sel,
+                        "up/down - move    enter - choose    esc - back", status);
+        if (r < 0) return -1;
+        if (sel == more) {
+            if (ui_cfg_ptr) ui_act_images(ui_cfg_ptr);
+            continue;
+        }
+        snprintf(value, vlen, "%s", vals[sel]);
+        return 0;
+    }
 }
 
 static void ui_run_simple(const char *a1, const char *a2, const char *a3, const char *a4, const char *a5) {
@@ -793,7 +884,7 @@ static void ui_container_details(const char *id, struct ui_cfg *c) {
     ui_status(status, sizeof status);
     if (ui_form_keys(id, fields, 11, "Actions",
                      "read-only view of the saved config; Actions opens the operations", status,
-                     "up/down - move    enter - Actions    esc - back") < 0)
+                     "up/down - move    enter - Actions    esc - back", 0) < 0)
         return;
 
     /* Actions that make sense for the current state. Entering the shell is the
@@ -931,7 +1022,7 @@ static void ui_act_create(struct ui_cfg *c) {
     snprintf(cpu, sizeof cpu, "%d", atoi(f.cpu) > 0 ? atoi(f.cpu) : 50);
     snprintf(detach, sizeof detach, "%d", f.detach);
     struct uifield fields[] = {
-        { "image", f.image, sizeof f.image, 0, NULL, 0, 0, 0, 0 },
+        { "image", f.image, sizeof f.image, 5, NULL, 0, 0, 0, 0 },
         { "name", f.name, sizeof f.name, 0, NULL, 0, 0, 0, 0 },
         { "ram", f.ram, sizeof f.ram, 1, rams, 8, 0, 0, 0 },
         { "cpu %", cpu, sizeof cpu, 2, NULL, 0, 1, 100, 5 },
@@ -943,10 +1034,17 @@ static void ui_act_create(struct ui_cfg *c) {
     };
     char status[64];
     ui_status(status, sizeof status);
+    int start_sel = 0;
+    /* A stale or hand-edited Settings name must not block the form: clear it and
+     * put the cursor on the name row so the next Enter types a fresh one. */
+    if (!ui_name_ok(f.name)) {
+        f.name[0] = 0;
+        start_sel = 1;
+    }
     for (;;) {
         if (ui_form("Create a container", fields, 9, "Create",
-                    "left/right changes; enter edits. empty command = create + enter a shell",
-                    status) < 0)
+                    "left/right changes; enter edits or picks an image. empty command = create + enter a shell",
+                    status, start_sel) < 0)
             return;
         if (ui_name_ok(f.name)) break;
         ui_restore();
@@ -955,6 +1053,8 @@ static void ui_act_create(struct ui_cfg *c) {
         fflush(stdout);
         if (ui_begin() != 0) return;
         ui_pause();
+        f.name[0] = 0;                 /* land on the name row, empty, ready to type */
+        start_sel = 1;
     }
     char *a[32];
     int n = 0;
@@ -1082,7 +1182,7 @@ static void ui_act_settings(struct ui_cfg *c) {
     static const char *const rams[] = { "16M", "32M", "64M", "96M", "128M", "256M", "512M", "1G" };
     static const char *const nets[] = { "host", "bridge", "isolated" };
     struct uifield fields[] = {
-        { "image", c->image, sizeof c->image, 0, NULL, 0, 0, 0, 0 },
+        { "image", c->image, sizeof c->image, 5, NULL, 0, 0, 0, 0 },
         { "name", c->name, sizeof c->name, 0, NULL, 0, 0, 0, 0 },
         { "ram", c->ram, sizeof c->ram, 1, rams, 8, 0, 0, 0 },
         { "cpu %", c->cpu, sizeof c->cpu, 2, NULL, 0, 1, 100, 5 },
@@ -1093,9 +1193,24 @@ static void ui_act_settings(struct ui_cfg *c) {
     };
     char status[64];
     ui_status(status, sizeof status);
-    if (ui_form("Settings  (defaults for Run / Create)", fields, 8, "Save",
-                "saved to " UI_CONF_DEFAULT "; used by Run and as the Create prefill", status) < 0)
-        return;
+    char hint[PATH_MAX + 96];
+    snprintf(hint, sizeof hint, "saved to %s; used by Run and as the Create prefill",
+             ui_conf_path());
+    int start_sel = 0;
+    for (;;) {
+        if (ui_form("Settings  (defaults for Run / Create)", fields, 8, "Save",
+                    hint, status, start_sel) < 0)
+            return;
+        if (ui_name_ok(c->name)) break;
+        ui_restore();
+        printf("\n  name '%s' is not usable - use letters, digits, '.', '_' or '-' (no spaces)\n",
+               c->name);
+        fflush(stdout);
+        if (ui_begin() != 0) return;
+        ui_pause();
+        c->name[0] = 0;
+        start_sel = 1;
+    }
     c->detach = atoi(detach) != 0;
     if (ui_cfg_save(c) != 0) fprintf(stderr, "  cannot write %s: %s\n", ui_conf_path(), strerror(errno));
 }
@@ -1317,7 +1432,7 @@ static void ui_act_catalog(struct ui_cfg *c) {
         };
         int nf = 6 + (about[1][0] ? 1 : 0) + (about[2][0] ? 1 : 0);
         if (ui_form_keys(apps[r].name, f, nf, "Pull", "enter = pull this image", status,
-                         "up/down - move    enter - Pull    esc - back") < 0)
+                         "up/down - move    enter - Pull    esc - back", 0) < 0)
             continue;
 
         char *a[6];
@@ -1649,7 +1764,6 @@ static void ui_act_ship(void) {
 
         /* r == 0 or 1: pack an image */
         static char images[UI_ITEMS][64], archs[UI_ITEMS][16];
-        const char *picks[UI_ITEMS];
         int n = ui_list_images(images, archs, UI_ITEMS);
         if (n <= 0) {
             ui_text_page("Ship", (const char *const[]){
@@ -1663,7 +1777,6 @@ static void ui_act_ship(void) {
                                 }, 9);
             continue;
         }
-        for (int i = 0; i < n; i++) picks[i] = images[i];
         char img[80] = "", out[UI_LINE] = "", arch[16] = "x86_64";
         snprintf(img, sizeof img, "%s", images[0]);
         time_t now = time(NULL);
@@ -1674,7 +1787,7 @@ static void ui_act_ship(void) {
                  images[0], tmv.tm_year + 1900, tmv.tm_mon + 1, tmv.tm_mday);
         static const char *const arches[] = { "x86_64", "aarch64", "armv7l" };
         struct uifield f[3] = {
-            { "image", img, sizeof img, 1, picks, n, 0, 0, 0 },
+            { "image", img, sizeof img, 5, NULL, 0, 0, 0, 0 },
             { "output file", out, sizeof out, 0, NULL, 0, 0, 0, 0 },
             { "target arch", arch, sizeof arch, 1, arches, 3, 0, 0, 0 },
         };
@@ -1682,7 +1795,7 @@ static void ui_act_ship(void) {
         if (ui_form(r == 1 ? "Pack for another architecture" : "Pack an image into one file",
                     f, nf, "Pack",
                     "the file is written here; you decide how it reaches the other machine",
-                    status) < 0)
+                    status, 0) < 0)
             continue;
         char *a[8];
         int m = 0;
@@ -1939,6 +2052,7 @@ int do_menu(int argc, char **argv) {
     }
     struct ui_cfg c;
     ui_cfg_load(&c);
+    ui_cfg_ptr = &c;
     if (ui_begin() != 0) {
         fprintf(stderr, "minicontainer: cannot enter raw terminal mode.\n");
         return 1;

@@ -310,6 +310,10 @@ static int shell_env_fd(void) {
     ssize_t w = write(p[1], script, sizeof script - 1);
     close(p[1]);
     if (w != (ssize_t)(sizeof script - 1)) { close(p[0]); return -1; }
+    /* The shell inside runs as the container's mapped uid (host 65534), while the
+     * pipe belongs to host root: without world-read the open() of
+     * /proc/self/fd/N fails EACCES and the shell silently skips ENV. */
+    fchmod(p[0], 0644);
     int fd = fcntl(p[0], F_DUPFD, 10);          /* high fd, stays open across exec */
     close(p[0]);
     if (fd < 0) return -1;

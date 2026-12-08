@@ -2334,3 +2334,27 @@ Earlier the same day, CI `hardware-test` on the box (commit `519c03d`, run
 `48080049350`) gave `test.sh` **201 PASS / 0 FAIL / 1 SKIP / 202** including
 `P4.8 shell: minicontainer inside leaves the shell`, and `test-compat.sh`
 **13/0/1**.
+
+## 2026-12-08 (later) — full UI walk, image picker, and the real reason `minicontainer` was not found
+
+- `smoke-ui.sh` 17/0 (4 new pty cases: `1` with no containers opens Create;
+  the image field is a picker; a saved `hello world` name falls back to `app`;
+  Settings rejects a space name and reopens on the name row). `smoke-docker`
+  23/0, `smoke-sdk` 11/0. aarch64 CI flags: 321.480 B.
+- Every menu path walked in a pty (main 1-10, list/details/actions RUNNING and
+  STOPPED, Create, Quick Run, catalog, store, Settings, Doctor, Ship, Update,
+  Help). No hang, no terminal left broken.
+- Bug found on the box: `minicontainer` inside a container still printed
+  `not found` although CI P4.8 was green. Cause: the pipe holding the shell
+  function belongs to host root; the container shell runs as the mapped uid
+  (host 65534), so `open("/proc/self/fd/10")` returned EACCES and ash skipped
+  `ENV` silently. `cat` in the container showed the same EACCES. Fixed with
+  `fchmod(p[0], 0644)`. P4.8 was a false positive (it only grepped
+  `left <id> - it is still running`, which also happens on EOF); it now feeds
+  `minicontainer` followed by `echo SHOULD-NOT-RUN` and requires the marker to
+  be absent and no `not found`.
+- Deployed `c125503c…` to the box. Real container `app` created from the menu
+  (name sanitized from the stale `hello world`), prompt `(app) tvbox:/ #`,
+  `minicontainer` inside -> `left app - it is still running`, back in the menu,
+  container still RUNNING. `minicontainer shell app` with the marker line:
+  marker never ran. Test container removed afterwards (`ps` empty).

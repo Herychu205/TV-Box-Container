@@ -163,6 +163,63 @@ JSON
     else
         bad "menu pty ship" "rc=$rc"
     fi
+
+    # 11. entry 1 with nothing to list opens Create directly (no four-item submenu)
+    mkdir -p "$tmp/empty"
+    ( sleep 1; printf '1'; sleep 1; printf '\033'; sleep 0.6; printf 'q' ) \
+        | timeout 30 script -qec "MC_STATE_BASE=$tmp/empty $MC menu" /dev/null >"$tmp/tui6" 2>&1
+    rc=$?
+    if [ $rc -eq 0 ] && grep -aq "Create a container" "$tmp/tui6" \
+        && ! grep -aq "none yet" "$tmp/tui6" && grep -aq "bye." "$tmp/tui6"; then
+        ok "menu (pty): 1 with no containers opens Create; esc returns to the menu"
+    else
+        bad "menu pty empty create" "rc=$rc"
+    fi
+
+    # 12. the image field is a picker (up/down/enter), not a typed ref
+    mkdir -p "$tmp/store2/images/aa" "$tmp/store2/images/bb"
+    printf 'arch=aarch64\n' >"$tmp/store2/images/aa/meta"
+    printf 'arch=aarch64\n' >"$tmp/store2/images/bb/meta"
+    conf2="$tmp/etc/ui2.conf"
+    printf 'image=alpine-3.19\nname=app\nram=64M\ncpu=50\nnet=host\ndetach=1\n' >"$conf2"
+    ( sleep 1; printf '2'; sleep 0.8; printf '\r'; sleep 0.8; printf '\033[B'; sleep 0.4
+      printf '\r'; sleep 0.8; printf '\033'; sleep 0.5; printf '\033'; sleep 0.5; printf 'q' ) \
+        | timeout 30 script -qec "MC_UI_CONF=$conf2 MC_IMG_BASE=$tmp/store2 MC_STATE_BASE=$tmp/empty $MC menu" /dev/null >"$tmp/tui7" 2>&1
+    rc=$?
+    if [ $rc -eq 0 ] && grep -aq "Pick an image" "$tmp/tui7" \
+        && grep -aq "aa " "$tmp/tui7" && grep -aq "bb " "$tmp/tui7" \
+        && grep -aq "Get more images" "$tmp/tui7" \
+        && grep -aq "image      aa" "$tmp/tui7"; then
+        ok "menu (pty): image field lists the store (up/down/enter), no typing"
+    else
+        bad "menu pty image picker" "rc=$rc"
+    fi
+
+    # 13. a stale name saved before validation (spaces) must not block Create
+    printf 'image=alpine-3.19\nname=hello world\nram=64M\ncpu=50\nnet=host\ndetach=1\n' >"$conf2"
+    ( sleep 1; printf '2'; sleep 0.8; printf '\033'; sleep 0.5; printf 'q' ) \
+        | timeout 30 script -qec "MC_UI_CONF=$conf2 MC_STATE_BASE=$tmp/empty $MC menu" /dev/null >"$tmp/tui8" 2>&1
+    rc=$?
+    if [ $rc -eq 0 ] && grep -aq "name       app" "$tmp/tui8"; then
+        ok "menu (pty): a saved name with a space falls back to app (Create still works)"
+    else
+        bad "menu pty stale name" "rc=$rc"
+    fi
+
+    # 14. Settings refuses a name with a space and puts the cursor back on it
+    printf 'image=alpine-3.19\nname=app\nram=64M\ncpu=50\nnet=host\ndetach=1\n' >"$conf2"
+    ( sleep 1; printf '5'; sleep 0.6; printf '\033[B'; sleep 0.3; printf '\r'; sleep 0.5
+      printf 'bad name\r'; sleep 0.8
+      printf '\033[B\033[B\033[B\033[B\033[B\033[B\033[B'; sleep 0.4; printf '\r'; sleep 0.8
+      printf '\r'; sleep 0.6; printf '\033'; sleep 0.5; printf 'q' ) \
+        | timeout 30 script -qec "MC_UI_CONF=$conf2 MC_STATE_BASE=$tmp/empty $MC menu" /dev/null >"$tmp/tui9" 2>&1
+    rc=$?
+    if [ $rc -eq 0 ] && grep -aq "is not usable" "$tmp/tui9" \
+        && grep -aq "name       (none)" "$tmp/tui9"; then
+        ok "menu (pty): Settings rejects a name with a space, form reopens on the name"
+    else
+        bad "menu pty settings name" "rc=$rc"
+    fi
 else
     note "menu pty (no 'script' command to create a pty)"
     note "menu pty navigation (no 'script' command)"
