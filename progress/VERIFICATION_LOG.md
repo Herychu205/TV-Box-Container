@@ -2268,3 +2268,41 @@ left repro51624 - it is still running
 
 Release **v2.3.1** (CI green, 12 assets, `sha256sum -c` OK). Laptop x86_64 `cfde6665…`; the CI hardware
 job installed the aarch64 2.3.1 on the box and ran `test.sh` there: **198 PASS / 0 FAIL / 1 SKIP**.
+
+## 2026-12-07 — 2.3.2 verified on the box: create → land inside
+
+Reported twice: creating a container then "entering it" failed with
+`cannot open namespace of 'app': No such file or directory` + a wrong "has no /bin/sh".
+
+Root causes (found on the box):
+
+1. **The container was already dead.** `run -d --name app --image alpine-3.19` has no command, so the
+   image CMD (`/bin/sh`) read `/dev/null`, hit EOF and exited at once; the enter step then looked at a
+   pid that no longer existed. The menu now holds a command-less container open with
+   `/bin/sh -c 'while :; do sleep 3600; done'` and execs the shell straight away.
+2. **The command line was split on blanks**, so that hold command reached the runtime with its quotes
+   (`/bin/sh -c 'while`, `:;`, ...). New `ui_split_words()` honours `'...'`, `"..."` and `\`
+   (checked: `sh -c "echo hi there"` → `[sh] [-c] [echo hi there]`).
+3. **Zombies counted as running**: `kill(pid,0)` is true for a dead-but-unreaped process, so
+   `ps`/menu/`shell` said "still running". Shared `pid_running()` reads `/proc/<pid>/stat` and rejects
+   `Z`/`X`; `state.c` dropped its private copy. `do_exec` now says
+   `container 'x' exited before the shell could start` instead of a namespace errno.
+
+Measured on the S905W with `/root/ci-enter-repro.sh` (real menu driven through a pty, aarch64
+2.3.2 sha `1a16147a…`):
+
+```
+  entering repro7937 - type exit or Ctrl-D to come back here
+mc(repro7937) / # echo FIRST-MARKER        → FIRST-MARKER
+left repro7937 - it is still running
+  ... menu reopened ...
+mc(repro7937) / # echo SECOND-MARKER       → SECOND-MARKER
+left repro7937 - it is still running
+  ... Create flow from the menu ...
+  entering app - type exit or Ctrl-D to come back here
+entering app  (prompt: mc(app) ...)
+left app - it is still running
+```
+
+`ps` afterwards: `app RUNNING /bin/sh -c while :; do sleep 3600; done` - created from the menu, still
+up after leaving the shell. The box runs that build at `/usr/local/bin/minicontainer`.
