@@ -67,7 +67,22 @@ static int ui_begin(void) {
     return 0;
 }
 
-/* 'U'/'D'/'L'/'R' (moves), '\r' (select), 'q' (back/quit), digit, or 0 on EOF. */
+/* Read one byte, waiting at most ~100 ms. The byte after ESC is read this way:
+ * a lone Esc must mean "back", not block until the next key arrives. */
+static int ui_read_timeout(unsigned char *c) {
+    struct termios t, s;
+    if (tcgetattr(STDIN_FILENO, &t) != 0) return read(STDIN_FILENO, c, 1) == 1;
+    s = t;
+    s.c_cc[VMIN] = 0;
+    s.c_cc[VTIME] = 1;                             /* 100 ms */
+    if (tcsetattr(STDIN_FILENO, TCSANOW, &s) != 0) return read(STDIN_FILENO, c, 1) == 1;
+    ssize_t r = read(STDIN_FILENO, c, 1);
+    tcsetattr(STDIN_FILENO, TCSANOW, &t);
+    return r == 1;
+}
+
+/* 'U'/'D'/'L'/'R' (moves), '\r' (select), 'q' (back/quit), digit, 's' (list
+ * shortcut), or 0 on EOF. '0' selects the tenth row (Quit on the main screen). */
 static int ui_key(void) {
     unsigned char c;
     for (;;) {
@@ -75,9 +90,9 @@ static int ui_key(void) {
         if (r <= 0) return 0;
         if (c == 27) {
             unsigned char s[2];
-            if (read(STDIN_FILENO, &s[0], 1) <= 0) return 'q';
+            if (!ui_read_timeout(&s[0])) return 'q';       /* lone Esc = back */
             if (s[0] != '[') return 'q';
-            if (read(STDIN_FILENO, &s[1], 1) <= 0) return 'q';
+            if (!ui_read_timeout(&s[1])) return 'q';
             if (s[1] == 'A') return 'U';
             if (s[1] == 'B') return 'D';
             if (s[1] == 'C') return 'R';
@@ -89,7 +104,9 @@ static int ui_key(void) {
         if (c == 'j') return 'D';
         if (c == 'h') return 'L';
         if (c == 'l') return 'R';
+        if (c == 's') return 's';
         if (c >= '1' && c <= '9') return (int)c;
+        if (c == '0') return '0';
         if (c == 3) return 'q';                    /* Ctrl-C */
         if (c == 'q' || c == 'Q') return 'q';
         if (c == ' ') return '\r';
@@ -140,6 +157,7 @@ static void ui_header(const char *status) {
     char left[UI_LINE];
     snprintf(left, sizeof left, "minicontainer %s", MC_VERSION);
     int pad = ui_cols - 2 - (int)strlen(left) - (int)(status ? strlen(status) : 0);
+    if (pad < 1) pad = 1;                           /* never glue status onto the name */
     printf(" %s", left);
     for (int i = 0; i < pad; i++) putchar(' ');
     printf("%s\n", status ? status : "");
@@ -156,13 +174,15 @@ static void ui_body_end(int used, const char *hint, const char *keys) {
     fflush(stdout);
 }
 
-static const char *UI_KEYS = "up/down - select    enter - choose    esc - quit";
+static const char *UI_KEYS = "up/down - move    enter - choose    esc - back";
 static const char *UI_KEYS_FORM = "up/down - field    left/right - change    enter - edit    esc - back";
 
-/* One list screen. Returns the chosen index, or -1 for back/quit. */
-static int ui_menu(const char *title, const char *const *label, const char *const *help,
-                   int n, int *selp, const char *keys, const char *status) {
+/* One list screen. Returns the chosen index, -1 for back/quit, or -2 when the
+ * `s` shortcut is enabled and pressed (the Containers list uses it for "shell"). */
+static int ui_menu_ex(const char *title, const char *const *label, const char *const *help,
+                      int n, int *selp, const char *keys, const char *status, int allow_s) {
     if (n > UI_ITEMS) n = UI_ITEMS;
+    if (n <= 0) return -1;
     int sel = *selp;
     if (sel < 0 || sel >= n) sel = 0;
     for (;;) {
@@ -171,31 +191,40 @@ static int ui_menu(const char *title, const char *const *label, const char *cons
         int used = 5;
         int first = 0;
         int room = ui_rows - 8;                      /* body lines available */
-        if (n > room && room > 3) {
-            if (sel >= room - 1) first = sel - room + 2;
-            if (first > n - room + 1) first = n - room + 1;
+        if (n > room) room -= 2;                     /* reserve the two ... rows */
+        if (room < 1) room = 1;
+        if (n > room) {
+            if (sel >= room) first = sel - room + 1;
+            if (first > n - room) first = n - room;
         }
         int last = first + room < n ? first + room : n;
+        if (first > 0) { printf("        ... %d above\n", first); used++; }
         for (int i = first; i < last; i++) {
             if (i == sel) printf("\033[7m    %2d  %-*s\033[0m\n", i + 1, ui_cols - 8, ui_cut(label[i], (size_t)ui_cols - 8));
             else printf("    %2d  %s\n", i + 1, ui_cut(label[i], (size_t)ui_cols - 8));
             used++;
         }
-        if (first > 0) printf("        ... %d above\n", first), used++;
-        if (last < n) printf("        ... %d below\n", n - last), used++;
+        if (last < n) { printf("        ... %d below\n", n - last); used++; }
         ui_body_end(used, help && help[sel] ? help[sel] : "", keys ? keys : UI_KEYS);
         int k = ui_key();
         *selp = sel;
         if (k == 'q' || k == 0) return -1;
+        if (k == 's' && allow_s) return -2;
         if (k == 'U') sel = (sel + n - 1) % n;
         else if (k == 'D') sel = (sel + 1) % n;
         else if (k == '\r') return sel;
+        else if (k == '0' && n >= 10) { *selp = 9; return 9; }
         else if (k >= '1' && k <= '9' && k - '1' < n) { *selp = k - '1'; return k - '1'; }
     }
 }
 
+static int ui_menu(const char *title, const char *const *label, const char *const *help,
+                   int n, int *selp, const char *keys, const char *status) {
+    return ui_menu_ex(title, label, help, n, selp, keys, status, 0);
+}
+
 static void ui_pause(void) {
-    printf("\n  -- press Enter to continue --");
+    printf("\n  -- press Enter to go back --");
     fflush(stdout);
     for (;;) {
         int k = ui_key();
@@ -232,7 +261,7 @@ static int ui_run_p(char *const *argv, int pause) {
     printf("\n  [exit %d]\n", rc);
     fflush(stdout);
     if (ui_begin() != 0) return rc;
-    if (pause) ui_pause();
+    if (pause || rc != 0) ui_pause();          /* always let the user read an error */
     return rc;
 }
 
@@ -462,8 +491,8 @@ static int ui_form_keys(const char *title, struct uifield *f, int nf, const char
         if (k == 'q' || k == 0) return -1;
         if (k == 'U') sel = (sel + nf) % (nf + 1);
         else if (k == 'D') sel = (sel + 1) % (nf + 1);
-        else if (k == 'L' && sel < nf) ui_field_change(&f[sel], 1);
-        else if (k == 'R' && sel < nf) ui_field_change(&f[sel], -1);
+        else if (k == 'L' && sel < nf) ui_field_change(&f[sel], -1);
+        else if (k == 'R' && sel < nf) ui_field_change(&f[sel], 1);
         else if (k == '\r') {
             if (sel == nf) return 0;
             if (f[sel].kind == 4) return 0;   /* read-only form: the only action is Actions */
@@ -491,13 +520,23 @@ static const char *ui_state_base(void) {
     return (p && *p) ? p : STATE_BASE;
 }
 
-static int ui_count_containers(void) {
+/* One pass over the state dir: total containers and how many are alive. */
+static int ui_count_containers(int *running) {
     DIR *d = opendir(ui_state_base());
     if (!d) return 0;
-    int n = 0;
+    int n = 0, run = 0;
     struct dirent *e;
-    while ((e = readdir(d))) if (e->d_name[0] != '.' && valid_name(e->d_name)) n++;
+    while ((e = readdir(d))) {
+        if (e->d_name[0] == '.' || !valid_name(e->d_name)) continue;
+        n++;
+        char f[PATH_MAX + 64], buf[64] = "";
+        if (fmt_path(f, sizeof f, "%s/%s/pid", ui_state_base(), e->d_name) == 0)
+            read_small(f, buf, sizeof buf);
+        long pid = strtol(buf, NULL, 10);
+        if (pid > 0 && kill((pid_t)pid, 0) == 0) run++;
+    }
     closedir(d);
+    if (running) *running = run;
     return n;
 }
 
@@ -514,9 +553,16 @@ static int ui_count_images(void) {
 }
 
 static void ui_status(char *out, size_t n) {
-    snprintf(out, n, "%d container%s   %d image%s", ui_count_containers(),
-             ui_count_containers() == 1 ? "" : "s", ui_count_images(),
-             ui_count_images() == 1 ? "" : "s");
+    int run = 0;
+    int total = ui_count_containers(&run);
+    int img = ui_count_images();
+    const char *in = getenv("MC_CONTAINER");        /* set by `shell` */
+    if (in && *in)
+        snprintf(out, n, "inside %s   %d running / %d container%s   %d image%s",
+                 in, run, total, total == 1 ? "" : "s", img, img == 1 ? "" : "s");
+    else
+        snprintf(out, n, "%d running / %d container%s   %d image%s",
+                 run, total, total == 1 ? "" : "s", img, img == 1 ? "" : "s");
 }
 
 static int ui_list_containers(char names[][64], char states[][16], char cmds[][96], int max) {
@@ -621,7 +667,8 @@ static void ui_act_create(struct ui_cfg *c);
 static void ui_act_run_saved(struct ui_cfg *c);
 
 static int ui_container_alive(const char *id);
-static void ui_enter_container(const char *id);
+static void ui_enter_container(const char *id, const char *note);
+static void ui_start_and_enter(const char *id);
 static void ui_act_images(struct ui_cfg *c);
 static void ui_act_doctor(struct ui_cfg *c);
 
@@ -662,12 +709,27 @@ static void ui_act_containers(struct ui_cfg *c) {
 
         static char row[UI_ITEMS][UI_LINE];
         const char *rows[UI_ITEMS];
+        const char *helps[UI_ITEMS];
+        const char *inside = getenv("MC_CONTAINER");
         for (int i = 0; i < n; i++) {
-            snprintf(row[i], UI_LINE, "%-18s %-8s %s", names[i], states[i], cmds[i]);
+            /* '*' marks the container whose shell you came from, if any. */
+            snprintf(row[i], UI_LINE, "%c %-18s %-8s %s",
+                     (inside && !strcmp(inside, names[i])) ? '*' : ' ',
+                     names[i], states[i], cmds[i]);
             rows[i] = row[i];
+            helps[i] = !strcmp(states[i], "RUNNING")
+                ? "enter - details    s - shell now (exit keeps it running)"
+                : "enter - details    s - start it, then open a shell";
         }
-        int r = ui_menu("Containers", rows, NULL, n, &sel, UI_KEYS, status);
+        static const char *const ckeys =
+            "up/down - move    enter - details    s - shell    esc - back";
+        int r = ui_menu_ex("Containers", rows, helps, n, &sel, ckeys, status, 1);
         ui_sel[ui_depth] = sel;
+        if (r == -2) {                              /* `s`: skip the details screen */
+            if (!strcmp(states[sel], "RUNNING")) ui_enter_container(names[sel], NULL);
+            else ui_start_and_enter(names[sel]);
+            continue;
+        }
         if (r < 0) return;
         ui_container_details(names[r], c);
     }
@@ -749,31 +811,35 @@ static void ui_container_details(const char *id, struct ui_cfg *c) {
                      "up/down - move    enter - Actions    esc - back") < 0)
         return;
 
-    /* Actions that make sense for the current state. */
-    enum { OP_LOGS, OP_STATS, OP_INSPECT, OP_START, OP_STOP, OP_RESTART, OP_RM, OP_SH, OP_CP };
-    enum { ENT_LOGS, ENT_STATS, ENT_INSPECT, ENT_START, ENT_STOP, ENT_RESTART, ENT_RM, ENT_ENTER, ENT_CP };
+    /* Actions that make sense for the current state. Entering the shell is the
+     * main verb, so it is always the first row (Start & enter when stopped). */
+    enum { OP_SH, OP_LOGS, OP_STATS, OP_INSPECT, OP_START, OP_STOP, OP_RESTART, OP_CP, OP_RM };
     static const char *const all_label[] = {
-        "Logs (tail 50)", "Stats", "Inspect (raw)", "Start", "Stop", "Restart",
-        "Remove", "Enter it (interactive shell)", "Copy a file out",
+        "Enter it (interactive shell)", "Logs (tail 50)", "Stats", "Inspect (raw)",
+        "Start", "Stop", "Restart", "Copy a file out", "Remove",
     };
     static const char *const all_help[] = {
+        "type exit or Ctrl-D to come back - it keeps running",
         "logs --tail=50 <id>", "memory/CPU/PID now", "the full saved config, as the CLI prints it",
         "start from the saved config", "SIGTERM, then SIGKILL after the timeout",
-        "stop then start", "rm -f <id>", "type exit or Ctrl-D to come back - it keeps running",
-        "cp <id>:<path> <local path>",
+        "stop then start", "cp <id>:<path> <local path>", "rm -f <id>",
     };
     int running = !strcmp(v_state, "RUNNING");
     int ops[9], nops = 0;
     const char *labels[9], *helps[9];
-    int map[] = { OP_LOGS, OP_STATS, OP_INSPECT, OP_START, OP_STOP, OP_RESTART, OP_RM, OP_SH, OP_CP };
+    int map[] = { OP_SH, OP_LOGS, OP_STATS, OP_INSPECT, OP_START, OP_STOP, OP_RESTART, OP_CP, OP_RM };
     for (int i = 0; i < 9; i++) {
         int op = map[i];
         if (op == OP_STATS && !running) continue;
-        if ((op == OP_STOP || op == OP_RESTART || op == OP_SH || op == OP_CP) && !running) continue;
+        if ((op == OP_STOP || op == OP_RESTART || op == OP_CP) && !running) continue;
         if (op == OP_START && running) continue;
         ops[nops] = op;
         labels[nops] = all_label[i];
         helps[nops] = all_help[i];
+        if (op == OP_SH && !running) {
+            labels[nops] = "Start & enter shell";
+            helps[nops] = "start <id>, then open /bin/sh inside it";
+        }
         nops++;
     }
     int asel = 0;
@@ -792,8 +858,20 @@ static void ui_container_details(const char *id, struct ui_cfg *c) {
     case OP_START: a[m++] = (char *)"start"; a[m++] = (char *)id; break;
     case OP_STOP: a[m++] = (char *)"stop"; a[m++] = (char *)id; break;
     case OP_RESTART: a[m++] = (char *)"restart"; a[m++] = (char *)id; break;
-    case OP_RM: a[m++] = (char *)"rm"; a[m++] = (char *)"-f"; a[m++] = (char *)id; break;
-    case OP_SH: ui_enter_container(id); return;
+    case OP_SH:
+        if (!running) {
+            char *sargv[] = { (char *)ui_self(), (char *)"start", (char *)id, NULL };
+            if (ui_run_p(sargv, 0) != 0) return;    /* the error is on screen */
+        }
+        ui_enter_container(id, NULL);
+        return;
+    case OP_RM: {
+        char ans[8] = "n";
+        if (ui_ask("remove it? type y to confirm", "n", ans, sizeof ans) < 0) return;
+        if (strcmp(ans, "y") != 0 && strcmp(ans, "Y") != 0) return;
+        a[m++] = (char *)"rm"; a[m++] = (char *)"-f"; a[m++] = (char *)id;
+        break;
+    }
     case OP_CP: {
         if (ui_ask("path inside the container", inside, inside, sizeof inside) < 0) return;
         if (ui_ask("path on this machine", out, out, sizeof out) < 0) return;
@@ -806,7 +884,9 @@ static void ui_container_details(const char *id, struct ui_cfg *c) {
     }
     }
     a[m] = NULL;
-    ui_run(a);
+    /* Pause only when there is text worth reading, or when it failed. A
+     * successful start/stop/rm changes the state column, which is the feedback. */
+    ui_run_p(a, ops[ra] == OP_LOGS || ops[ra] == OP_STATS || ops[ra] == OP_INSPECT || ops[ra] == OP_CP);
     (void)c;
 }
 
@@ -866,7 +946,8 @@ static void ui_act_create(struct ui_cfg *c) {
     char status[64];
     ui_status(status, sizeof status);
     if (ui_form("Create a container", fields, 9, "Create",
-                "left/right changes a value, enter edits text; Create runs the container", status) < 0)
+                "left/right changes; enter edits. empty command = create + enter a shell",
+                status) < 0)
         return;
     char *a[32];
     int n = 0;
@@ -901,11 +982,29 @@ static void ui_act_create(struct ui_cfg *c) {
     ui_cfg_save(c);
 
     char out[256] = "";
-    ui_run_capture(a, out, sizeof out, 0);
+    int rc = ui_run_capture(a, out, sizeof out, 0);
+    if (!det) {
+        /* Foreground run (detach=no): its output is the result. Hold it so the
+         * redraw does not wipe it away. */
+        ui_pause();
+        return;
+    }
+    if (rc != 0) {
+        /* `run` refused (no image, wrong arch, no root...): it already said why
+         * on screen. Hold it there so the reason can be read. */
+        ui_pause();
+        return;
+    }
     /* run suffixes a duplicate name (app -> app-1), so enter what it printed. */
     char actual[64] = "";
     ui_last_line(out, actual, sizeof actual);
     if (!actual[0]) snprintf(actual, sizeof actual, "%s", f.name);
+    /* Say it out loud when the name had to change; otherwise the user wonders
+     * why they are in app-1 when they asked for app. */
+    char note[200] = "";
+    if (strcmp(actual, f.name) != 0)
+        snprintf(note, sizeof note, "'%s' was already taken, so the runtime named it '%s'",
+                 f.name, actual);
     /* Give a just-started container a moment to appear, then go inside: with no
      * command we hold it open, so this is "create and land inside". If it exits
      * anyway, say so with the last log lines instead of a namespace error. */
@@ -917,11 +1016,10 @@ static void ui_act_create(struct ui_cfg *c) {
         snprintf(cmdline, sizeof cmdline, "%s logs --tail=10 %s 2>&1 | tail -5", ui_self(), actual);
         ui_restore();
         printf("\n  %s exited right after it started - nothing to enter.\n", actual);
+        if (note[0]) printf("  Note: %s\n", note);
         printf("  leave the command empty to get a shell, or give a long-running one.\n\n");
         fflush(stdout);
-        ui_shell(cmdline);
-        if (ui_begin() != 0) return;
-        ui_pause();
+        ui_shell(cmdline);                       /* it pauses once; do not add another */
         return;
     }
     /* Created and running: offer to go inside, the way `conda create -n x` then
@@ -935,9 +1033,13 @@ static void ui_act_create(struct ui_cfg *c) {
             "Enter it now (interactive shell)",
             "Leave it running and go back to the menu",
         };
+        const char *opts_help[2] = {
+            note[0] ? note : "the prompt becomes mc(<id>) / #; exit keeps it running",
+            "the container stays up; open it later from Containers",
+        };
         int sel = 0;
-        if (hold || ui_menu(title, opts, NULL, 2, &sel, UI_KEYS, status2) == 0)
-            ui_enter_container(actual);      /* create -> enter, one step */
+        if (hold || ui_menu(title, opts, opts_help, 2, &sel, UI_KEYS, status2) == 0)
+            ui_enter_container(actual, note[0] ? note : NULL);   /* create -> enter, one step */
     }
 }
 
@@ -997,15 +1099,22 @@ static int ui_container_alive(const char *id) {
     return pid_running((pid_t)atoi(buf));
 }
 
-static void ui_enter_container(const char *id) {
+/* Start a stopped container and, if it came up, enter it. */
+static void ui_start_and_enter(const char *id) {
+    char *a[] = { (char *)ui_self(), (char *)"start", (char *)id, NULL };
+    if (ui_run_p(a, 0) != 0) return;        /* ui_run_p already paused on the error */
+    ui_enter_container(id, NULL);
+}
+
+static void ui_enter_container(const char *id, const char *note) {
     char *a[] = { (char *)ui_self(), (char *)"shell", (char *)id, NULL };
     ui_restore();
-    printf("\n  entering %s - type exit or Ctrl-D to come back here\n", id);
-    printf("  (the container keeps running; `minicontainer` opens this menu again)\n\n");
+    if (note && *note) printf("\n  Note: %s\n", note);
     fflush(stdout);
     execv(a[0], a);
     printf("  cannot start the shell for %s: %s\n", id, strerror(errno));
     fflush(stdout);
+    if (ui_begin() == 0) ui_pause();        /* leave the terminal usable after a failure */
 }
 
 /* ---- catalog: a JSON list of ready images, fetched once and cached ---- */
@@ -1678,7 +1787,9 @@ static void ui_act_help(void) {
                          "Keys",
                          "  up/down or j/k   move between rows (wraps around)",
                          "  enter            choose / open / edit the highlighted row",
-                         "  left/right  h/l  change a value in a form (no typing needed)",
+                         "  left/right  h/l  change a value in a form: left = less, right = more",
+                         "  s                (Containers) open a shell now, or start then enter",
+                         "  0                choose the tenth row (Quit on the main screen)",
                          "  esc              go back; from the main screen it quits",
                          "  ctrl-c           quit at once; the terminal is always restored",
                          "  1..9             jump straight to an entry on the main screen",
@@ -1800,23 +1911,36 @@ int do_menu(int argc, char **argv) {
         return 1;
     }
     static const char *const label[] = {
-        "Containers        (list, logs, stats, start/stop/rm, exec, gc)",
+        "Containers        list, enter shell, logs, stats, start/stop/rm",
         "Create a container",
-        "Run a container (saved settings)",
-        "Images            (catalog, pull, build, store)",
-        "Settings          (defaults used by Run and Create)",
-        "Doctor            (named checks, run all)",
-        "Ship              (pack into one file, unpack)",
-        "Update",
-        "Help",
+        "Quick Run         run the saved Settings defaults",
+        "Images            catalog, pull, build, local store",
+        "Settings          defaults for Create and Quick Run",
+        "Doctor            check kernel, cgroup, network, storage",
+        "Ship              pack/unpack one .tar.gz file",
+        "Update            check the newest release",
+        "Help              keys, commands, docs",
         "Quit",
     };
+    static const char *const help[] = {
+        "pick a container: details, then shell/logs/stats/stop/rm",
+        "one form: image, name, ram, cpu, network, ports, volume, command",
+        "same as Create without the form; uses the saved Settings",
+        "pull an image, build one, or see what is already stored",
+        "edit the values Create and Quick Run start from",
+        "verify userns, cgroup v2, bridge and storage before you rely on it",
+        "move an image to another machine as one file, or unpack one",
+        "compare this binary with the newest release",
+        "what every key does, and the CLI behind each screen",
+        "leave the menu; containers keep running",
+    };
+    static const char *const mkeys = "up/down - move   enter or 1-9,0 - choose   q - quit";
     ui_depth = 0;
     for (;;) {
         char status[64];
         ui_status(status, sizeof status);
         int sel = ui_sel[0];
-        int r = ui_menu("What do you want to do?", label, NULL, 10, &sel, UI_KEYS, status);
+        int r = ui_menu("What do you want to do?", label, help, 10, &sel, mkeys, status);
         ui_sel[0] = sel;
         if (r < 0) break;
         ui_depth = 1;
@@ -1845,7 +1969,8 @@ void print_menu_help(const char *prog) {
            "Full-screen menu (fills the terminal) to do everything without flags:\n"
            "  Containers - Create - Run - Images - Settings - Doctor - Ship - Update - Help\n"
            "  up/down (or j/k) move, enter chooses, left/right changes a value in a form,\n"
-           "  esc goes back or quits, ctrl-c quits; 1-9 jump straight to an entry\n"
+           "  esc goes back or quits, ctrl-c quits; 1-9 and 0 (Quit) jump to an entry\n"
+           "  in Containers, `s` opens a shell at once (or starts the container first)\n"
            "  Settings stores image/name/ram/cpu/net/ports/volume in\n"
            "    " UI_CONF_DEFAULT " (override with MC_UI_CONF)\n"
            "  every action prints the equivalent CLI command before it runs\n\n"
