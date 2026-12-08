@@ -2564,3 +2564,20 @@ unpack/inspect chọn từ danh sách file trong `$HOME/ship` (kèm dòng "Somew
 | Unpack cùng kiến trúc trên box | `unpacked: app-3 (stopped)`; start rồi `exec cat /tmp/marker` → `cross-machine-marker` |
 
 Dọn box sau test: 0 container, 0 cgroup rác, đã xoá `/root/ship` và `/root/12`.
+
+## 2026-12-08 — Ship khác kiến trúc qua qemu (đo trên laptop x86_64)
+
+Bundle aarch64 thật (`12.tar.gz`, 3 850 133 B) chép sang laptop x86_64:
+
+| Bước | Kết quả |
+|---|---|
+| `ship --inspect` | `kind container / name app / arch aarch64` (đọc được, không phụ thuộc arch máy) |
+| `ship --unpack` trước thay đổi | từ chối rc=1 |
+| `ship --unpack` sau thay đổi | `unpack: this is a aarch64 container and this machine is x86_64. It will run under /usr/bin/qemu-aarch64-static (4-20x slower, same files)` → `unpacked: app (stopped)`, config có `emulate=1` |
+| Chạy rootfs bằng qemu | `QEMU_LD_PREFIX=<rootfs> qemu-aarch64-static <rootfs>/bin/busybox echo` → `EMU-OK` |
+| Kích thước bundle | **không đổi** (manifest đã có `arch`); máy đích cần `qemu-user-static` một lần |
+| `smoke-ui.sh` | **28 PASS / 0 FAIL** (thêm case foreign bundle: qemu có → `emulate=1`, không có → lệnh cài) |
+| `test.sh` (box 2.3.4) | **201 PASS / 0 FAIL / 1 SKIP / 202** |
+
+Chưa đo: một lần `start` đầy đủ cho container emulated trong runtime (laptop không có root, box chỉ có
+aarch64) — cần một lần chạy có root trên máy x86_64 có qemu để đóng nốt.
