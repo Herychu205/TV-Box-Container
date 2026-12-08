@@ -27,6 +27,15 @@ Tạo container xong là **vào luôn bên trong nó**, và không còn thông b
 - **Bỏ bước "press Enter to continue"** giữa `Create` và lúc vào shell: `ui_run_capture()` chạy và
   đọc stdout luôn, không dừng chờ phím nữa.
 
+- **Ship (menu) pack hỏng vì `ui_ask` ghi đè default**: truyền cùng một buffer cho `def` và `out`
+  (`ui_ask(p, buf, buf, n)`) làm ô "file to write" trả về rỗng → `ship ... -o ` không tên file →
+  `[exit 1]`. Giờ copy default trước khi dùng; thêm case pty trong `smoke-ui.sh` (27 check).
+- **Quick Run tạo container chết**: Settings không có command nên `run -d` chạy CMD của image
+  (`/bin/sh` đọc `/dev/null`) rồi thoát ngay, không có gì để vào. Giờ giữ container mở
+  `/bin/sh -c 'while :; do sleep 3600; done'` và **vào luôn**, giống Create với command trống.
+- **Update báo sai khi feed trả lời nhưng thiếu `tag_name`**: trước in "no answer from GitHub
+  (network, or curl missing)"; giờ phân biệt được "feed không trả lời" và "feed không có version".
+
 ### Tests
 
 - `test.sh` **P4.9**: container one-shot (`/bin/true`) → `shell` báo `is not running`, `ps` báo
