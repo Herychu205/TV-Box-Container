@@ -2461,3 +2461,64 @@ run -d --name voltest --image busybox:latest --ram 64M --cpu 50 --net host -v /o
   (`actions-runner alpine containerd mc-demo rootfs ...`), so the bind is real.
   Both test containers were removed; `ps` is back to `app` only, and the cgroup
   list has only `app`'s cgroup.
+
+## 2026-12-09 — Ship container, Doctor/Help, Update (v2.3.2 working tree)
+
+Binary on the box for every number below: aarch64 musl static **337.864 B**,
+sha256 `160a4146b5b408a5afd779e5140a02568c45f40061db26aefd98c1581dec8ce2`,
+built with the exact CI recipe (`muslcc/x86_64:aarch64-linux-musl`, flags from
+`build.yml`) — 6.200 B under the 344.064 B gate. The same source built with the
+local buildroot toolchain and the same flags is 366.472 B, which is why the gate
+must be judged with the CI image. Host x86_64 build: `smoke-ui.sh` **26 / 0 / 0**,
+`smoke-docker.sh` **23 / 0**, `smoke-sdk.sh` **11 / 0**.
+
+### Ship carries the container, not an image
+
+Created and stopped a real container, wrote a marker inside it, packed it:
+
+```
+run -d --name shiptest --image=busybox-latest --net=host --ram=64M /bin/sleep 600
+exec shiptest /bin/sh -c "echo marker-42 > /tmp/marker"     -> marker-42
+stop shiptest                                               -> stopped
+ship --container shiptest -o /root/shiptest.tar.gz          -> 3.850.205 B in 2.79 s
+```
+
+Unpacked on the same box (name collision path) and started it:
+
+```
+ship --unpack /root/shiptest.tar.gz     -> unpacked: shiptest-1 (stopped)
+                                           files: /var/lib/minicontainer/containers/shiptest-1/rootfs
+start --no-enter shiptest-1             -> shiptest-1: started (RUNNING)
+exec shiptest-1 cat /tmp/marker         -> marker-42
+```
+
+`ship --inspect` printed `kind: container (files + settings)`, name, arch
+`aarch64`, created, and the unpack/start lines.
+
+Refusals (each rc=1, nothing installed):
+
+- manifest edited to `"arch": "x86_64"` -> `this bundle is a x86_64 container, this
+  machine is aarch64` + the image-bundle hint.
+- one byte appended to `container.tar` -> `sha256 mismatch` with expected/actual.
+
+Cleanup: `rm -f shiptest-1` and `rm -f shiptest` removed the state and the private
+rootfs; `ls /var/lib/minicontainer/containers` is empty. A second unpack before
+the fix left `containers/shiptest-1/` behind, which is why `drop_shipped_rootfs`
+now runs in `do_rm` and `gc_state`.
+
+### Doctor and Help inside the TUI (pty on the box, `script -qec`)
+
+- Doctor -> Image store integrity: the screen showed
+  `$ for d in /var/lib/minicontainer/images/*; ...` and `ok   busybox-latest`
+  before returning on Enter; exit 0.
+- Help -> Keys and layout: `lines 1-16 of 22`, space -> `lines 7-22 of 22`, then
+  `q`/Esc back; exit 0 (no hang).
+- Ship -> pack: the container list shows `shiptest`; exit 0.
+
+### Regression suite
+
+`test.sh` with this binary on the box: **201 PASS / 0 FAIL / 1 SKIP / 202**
+(SKIP `P3.8 --emulate`), RC=0. `test.sh` cleans every `minicontainer-*` state dir,
+so the old demo containers (`app`, `app-1`, `app-2`) are gone after the run; the
+box is left with 0 containers and 0 orphan cgroups (`gc --dry-run`: nothing to
+clean). Images are untouched.

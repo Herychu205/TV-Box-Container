@@ -618,6 +618,19 @@ int do_stop(const char *id, int timeout) {
     return 0;
 }
 
+/* A container unpacked from a shipped bundle keeps its own copy of the rootfs
+ * under <img_base>/containers/<id>/. Nothing else references it, so removing
+ * the container must remove that copy too; an image rootfs is shared and stays. */
+static void drop_shipped_rootfs(const char *id, const char *rootfs) {
+    char want[PATH_MAX];
+    snprintf(want, sizeof want, "%s/containers/%s/rootfs", img_base(), id);
+    if (!rootfs[0] || strcmp(rootfs, want) != 0) return;
+    char dir[PATH_MAX];
+    snprintf(dir, sizeof dir, "%s/containers/%s", img_base(), id);
+    char *rm[] = { "/usr/bin/rm", "-rf", dir, NULL };
+    run_wait(rm);
+}
+
 /* rm <id>: xoa state (doi STOPPED truoc, tru khi -f), don cgroup con sot */
 int do_rm(const char *id, int force) {
     if (!valid_name(id)) { fprintf(stderr, "invalid container id\n"); return 1; }
@@ -713,6 +726,7 @@ int do_rm(const char *id, int force) {
     snprintf(f, sizeof f, "%s/argv", dir); unlink(f);
     snprintf(f, sizeof f, "%s/disk_exceeded", dir); unlink(f);
     snprintf(f, sizeof f, "%s/health_failed", dir); unlink(f);
+    drop_shipped_rootfs(id, rootfs);
     log_purge(dir);
     rmdir(dir);
     journal_event("container remove id=%s", id);
@@ -731,6 +745,8 @@ static int gc_state(const char *name, int dry) {
     if (read_small(f, buf, sizeof buf) < 0) return 0;      /* not a container dir */
     int pid = atoi(buf);
     snprintf(f, sizeof f, "%s/cgdir", dir);   read_small(f, cg, sizeof cg);
+    char rootfs[PATH_MAX] = "";
+    snprintf(f, sizeof f, "%s/rootfs", dir);  read_small(f, rootfs, sizeof rootfs);
     snprintf(f, sizeof f, "%s/ip", dir);      read_small(f, ipbuf, sizeof ipbuf);
     snprintf(f, sizeof f, "%s/publish", dir); read_small(f, pubbuf, sizeof pubbuf);
     snprintf(f, sizeof f, "%s/watchdog", dir);
@@ -768,6 +784,7 @@ static int gc_state(const char *name, int dry) {
     snprintf(f, sizeof f, "%s/argv", dir);          unlink(f);
     snprintf(f, sizeof f, "%s/disk_exceeded", dir); unlink(f);
     snprintf(f, sizeof f, "%s/health_failed", dir); unlink(f);
+    drop_shipped_rootfs(name, rootfs);
     log_purge(dir);
     rmdir(dir);
     return 1;

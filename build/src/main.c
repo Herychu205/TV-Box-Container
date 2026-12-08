@@ -96,6 +96,30 @@ int main(int argc, char **argv) {
         }
         return do_import(argv[2], key);
     }
+    if (argc >= 2 && strcmp(argv[1], "ship") == 0) {
+        const char *id = NULL, *out = NULL, *unpack = NULL, *inspect = NULL;
+        for (int i = 2; i < argc; i++) {
+            if (strcmp(argv[i], "--container") == 0 && i + 1 < argc) id = argv[++i];
+            else if (strcmp(argv[i], "-o") == 0 && i + 1 < argc) out = argv[++i];
+            else if (strcmp(argv[i], "--out") == 0 && i + 1 < argc) out = argv[++i];
+            else if (strcmp(argv[i], "--unpack") == 0 && i + 1 < argc) unpack = argv[++i];
+            else if (strcmp(argv[i], "--inspect") == 0 && i + 1 < argc) inspect = argv[++i];
+            else {
+                fprintf(stderr, "ship: unknown argument %s\n", argv[i]);
+                id = out = unpack = inspect = NULL;
+                break;
+            }
+        }
+        if (id && out) return do_ship_container(id, out);
+        if (unpack && !id) return do_ship_unpack(unpack);
+        if (inspect && !id) return do_ship_inspect(inspect);
+        fprintf(stderr,
+                "Usage: %s ship --container <id> -o <file>   one container, for another machine\n"
+                "       %s ship --unpack <file>               put that container on this machine\n"
+                "       %s ship --inspect <file>              what is inside the file\n",
+                argv[0], argv[0], argv[0]);
+        return 1;
+    }
     if (argc >= 3 && strcmp(argv[1], "init") == 0)
         return do_init(argc, argv);
     if (argc >= 2 && strcmp(argv[1], "init") == 0) {

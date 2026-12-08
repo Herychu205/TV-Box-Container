@@ -401,25 +401,31 @@ sudo minicontainer shell web1 /bin/sh -c 'ls /'   # một lệnh, không mở sh
 
 ## 5.5c Ship (menu → Ship)
 
-Ship chỉ làm một việc: **đóng gói thành một file** để bạn tự chuyển cho máy khác.
+Ship đóng gói **chính container** (project đang phát triển): toàn bộ rootfs đã sửa + cấu hình run
+đã lưu, thành một file `.tar.gz` để bạn tự chuyển sang máy khác. Không upload, không registry, không
+cần Docker ở máy đích.
 
 ```
- 1  Pack an image into one file  (single .tar.gz)
- 2  Pack it for another CPU architecture
- 3  Unpack a file onto this machine
- 4  What is inside the file?
+ 1  Pack a container into one file  (single .tar.gz)
+ 2  Unpack a file onto this machine
+ 3  What is inside the file?
 ```
 
-- Pack → chọn image + đường dẫn (mặc định `~/ship-<image>-<YYYYMMDD>.tar.gz`); xong hiện file,
-  dung lượng, sha256. Bên trong: `manifest.json` (name/arch/size/sha256) + `image.tar` (config, env,
-  argv, rootfs) — đủ để máy kia chạy, không cần registry/Docker/mạng.
-- Pack cho kiến trúc khác: app được áp lại lên base của kiến trúc đích, không cần qemu hai bên
-  (`export --arch=…`).
-- Unpack: `import` file, in ra tên image và lệnh `run`.
-- File bị cắt/sửa trên đường đi sẽ bị từ chối (sha256 của `image.tar` được kiểm).
+- Pack → chọn container trong danh sách (kèm trạng thái), đặt đường dẫn (mặc định `~/<name>.tar.gz`);
+  xong hiện file, dung lượng, sha256. Bên trong: `manifest.json` (kind/name/arch/size/sha256/created) +
+  `container.tar` (config, argv, rootfs/). Container đang chạy vẫn pack được nhưng có cảnh báo file
+  có thể đổi giữa lúc pack.
+- Unpack → container được cài thành **STOPPED** với tên mới nếu trùng (`app` → `app-1`), rootfs riêng
+  ở `/var/lib/minicontainer/containers/<name>/rootfs`; in ra lệnh `minicontainer start <name>`.
+  Bind mount (`-v`) không nằm trong bundle — đường dẫn host đó phải tồn tại ở máy đích (menu in cảnh báo).
+- Chỉ cùng kiến trúc CPU (rootfs chứa binary thật). Khác kiến trúc → từ chối rõ ràng; muốn chuyển app
+  sang arch khác thì dùng image bundle (`export`/`import`).
+- sha256 của `container.tar` được kiểm khi unpack; file bị cắt/sửa bị từ chối.
+- `rm` container đã unpack sẽ xoá luôn bản rootfs riêng của nó (không để rác); rootfs của image dùng
+  chung thì không bị xoá.
 
-Lệnh tương ứng: `minicontainer export IMAGE -o FILE[.tar.gz]`, `export --arch=aarch64 …`,
-`minicontainer import FILE`.
+Lệnh tương ứng: `minicontainer ship --container ID -o FILE.tar.gz`, `ship --inspect FILE`,
+`ship --unpack FILE`.
 
 ## 5.6. `--net` chi tiết
 

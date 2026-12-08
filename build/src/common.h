@@ -248,6 +248,10 @@ int export_image_dir(const char *dir, const char *label, const char *out,
                      const char *name_override, int sidecar);
 int do_export_multi(int argc, char **argv);
 int do_import(const char *bundle, const char *key);
+/* ship.c — a whole container (state + rootfs) in one file, for another machine. */
+int do_ship_container(const char *id, const char *out);
+int do_ship_unpack(const char *bundle);
+int do_ship_inspect(const char *bundle);
 
 /* delta.c — manifest rootfs + app delta A/M/D so voi base (v2.1 normalize). */
 struct mc_manifest;

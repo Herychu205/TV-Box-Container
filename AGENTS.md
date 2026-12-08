@@ -153,7 +153,6 @@ ssh root@<IP_BOX> 'cd /root && MC=/usr/local/bin/minicontainer ROOTFS=/opt/rootf
   (`HTTPServer.server_bind`), dễ bị đọc nhầm là "container không chạy".
 
 ## 5a-bis. v2.3.1 / v2.3.0 (2026-12-07)
-
 - **v2.3.1** sửa "Enter it không vào": probe `/bin/sh` sai và thông báo "no longer running" sai
   (`setns` làm mất đường dẫn host) — tìm bằng `build/ci-enter-repro.sh` chạy pty trên box, chỉ bật khi
   `workflow_dispatch`. `Enter it` giờ `exec` thẳng `shell <id>`: ra bằng `exit` là về prompt của bạn,
@@ -164,6 +163,26 @@ ssh root@<IP_BOX> 'cd /root && MC=/usr/local/bin/minicontainer ROOTFS=/opt/rootf
   **Enter it**; Create xong hỏi vào luôn. `test.sh` nhóm P4.8.
 - Box chạy 2.3.0 do job `hardware-test` cài từ artifact của chính commit đó (job giờ `needs: build`);
   laptop cài từ asset release. `test.sh` trên box: **198/0/1**.
+
+## 5a-ter. v2.3.2 (2026-12-09)
+
+- **Ship giờ mang container, không mang image**: `ship --container ID -o FILE.tar.gz` đóng gói
+  `manifest.json` (kind/name/arch/sha256) + `container.tar` (config, argv, rootfs/). `ship --unpack`
+  cài thành container STOPPED (tên mới nếu trùng), rootfs riêng ở
+  `<img_base>/containers/<name>/rootfs`; `ship --inspect` đọc manifest. Cùng kiến trúc CPU; khác arch
+  bị từ chối. `rm`/`gc` xoá luôn bản rootfs riêng đó (`drop_shipped_rootfs` trong `state.c`), không
+  đụng rootfs image dùng chung. Menu Ship chỉ còn 3 dòng: pack container / unpack / what is inside.
+- **Update kiểm được offline**: `MC_RELEASES_URL` (mặc định API GitHub; nhận `file://`) và màn hình
+  in `asked  curl -fsSL <url>` cạnh kết quả so phiên bản.
+- **Help hết đơ**: `ui_text_page` có phân trang thật (`lines X-Y of N`, space/enter xuống, `b` lên,
+  Esc về); trang ngắn không còn nhảy xuống dòng cuối khi bấm Enter. Doctor in đúng `$ <lệnh>` và
+  output trước khi `ui_pause` (mọi đường pause đã đảo thứ tự trước `ui_begin`).
+- `smoke-ui.sh` **26/0/0** (thêm: Ship pack thật qua pty + tar kiểm rootfs, Update với feed file://,
+  Help phân trang). Trên box: ship → unpack → start → `exec cat /tmp/marker` trả `marker-42`;
+  arch lạ và sha sửa đều bị từ chối (rc=1); `rm` container unpacked không để lại thư mục.
+- Binary aarch64 dựng đúng image CI (`muslcc/x86_64:aarch64-linux-musl`, flags trong `build.yml`)
+  **337.864 B**, sha256 `160a4146…` — dưới gate 344.064 B **6.200 B**. Bản buildroot local cùng flags
+  là 366.472 B (toolchain khác), đừng lấy số đó để kết luận gate.
 
 ## 5a. v2.2.0 đã release (2026-12-07)
 

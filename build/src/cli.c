@@ -341,6 +341,8 @@ void print_usage(const char *prog) {
 		"    import <bundle> [--verify=PUBKEY]\n"
 		"\n"
 		"  Operations\n"
+		"    ship --container <id> -o <file>    one container, files + settings, for another machine\n"
+		"    ship --unpack <file> | ship --inspect <file>   take it in / look inside\n"
 		"    service create <name> <cmd>... | service gc        (systemd unit, no daemon)\n"
 		"    metrics [--stdout] [--dir=DIR] | watchdog [--pid=PID] [--timeout=30] [--device=...]\n"
 		"    check [--json] | sdk init <dir> | sdk pack <dir> [-o OUT] [--force]\n"

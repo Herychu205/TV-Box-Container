@@ -107,6 +107,7 @@ static int ui_key(void) {
         if (c == 'j') return 'D';
         if (c == 'h') return 'L';
         if (c == 'l') return 'R';
+        if (c == 'b') return 'B';                  /* page up in a text page */
         if (c == 's') return 's';
         if (c >= '1' && c <= '9') return (int)c;
         if (c == '0') return '0';
@@ -227,13 +228,29 @@ static int ui_menu(const char *title, const char *const *label, const char *cons
     return ui_menu_ex(title, label, help, n, selp, keys, status, 0);
 }
 
+/* Hold the normal screen (not the menu's alt screen) so the command and its
+ * output stay visible until the user presses a key. Raw mode here so one key
+ * is enough and no newline is left for the next screen to consume. */
 static void ui_pause(void) {
     printf("\n  -- press Enter to go back --");
     fflush(stdout);
+    struct termios old, raw;
+    int raw_ok = tcgetattr(STDIN_FILENO, &old) == 0;
+    if (raw_ok) {
+        raw = old;
+        raw.c_lflag &= (tcflag_t)~(ICANON | ECHO);
+        raw.c_iflag &= (tcflag_t)~(IXON | ICRNL);
+        raw.c_cc[VMIN] = 1;
+        raw.c_cc[VTIME] = 0;
+        tcsetattr(STDIN_FILENO, TCSAFLUSH, &raw);
+    }
     for (;;) {
         int k = ui_key();
         if (k == '\r' || k == 'q' || k == 0) break;   /* 0 = EOF: never spin here */
     }
+    if (raw_ok) tcsetattr(STDIN_FILENO, TCSAFLUSH, &old);
+    putchar('\n');
+    fflush(stdout);
 }
 
 /* A child that turned on job control (an interactive `sh -i`, for instance) made
@@ -279,8 +296,8 @@ static int ui_run_p(char *const *argv, int pause) {
     printf("\n  [exit %d]\n", rc);
     fflush(stdout);
     ui_take_terminal();
+    if (pause || rc != 0) ui_pause();          /* output stays on screen until Enter */
     if (ui_begin() != 0) return rc;
-    if (pause || rc != 0) ui_pause();          /* always let the user read an error */
     return rc;
 }
 
@@ -340,8 +357,8 @@ static int ui_run_capture(char *const *argv, char *out, size_t outn, int pause) 
     printf("\n  [exit %d]\n", rc);
     fflush(stdout);
     ui_take_terminal();
+    if (pause) ui_pause();                     /* output stays on screen until Enter */
     if (ui_begin() != 0) return rc;
-    if (pause) ui_pause();
     return rc;
 }
 
@@ -841,7 +858,7 @@ static int ui_pick_image(char *value, size_t vlen) {
                      here ? "" : "  (not this machine)");
             rows[n] = row[n];
             helps[n] = here ? "in the store - used as-is"
-                            : "in the store for another arch; Create will refuse it, Ship can pack it";
+                            : "in the store for another arch; Create will refuse it";
             vals[n] = names[i];
             if (!strcmp(names[i], value) || (alt[0] && !strcmp(names[i], alt))) cur = n;
             n++;
@@ -1087,8 +1104,8 @@ static int ui_shell(const char *cmd) {
     }
     printf("\n  [exit %d]", rc);
     fflush(stdout);
+    ui_pause();                                /* output stays on screen until Enter */
     if (ui_begin() != 0) return rc;
-    ui_pause();
     return rc;
 }
 
@@ -1101,12 +1118,24 @@ static void ui_text_page(const char *title, const char *const *lines, int n) {
         ui_header(status);
         printf("\n %s\n\n", title);
         int room = ui_rows - 8;
-        for (int i = 0; i < room && top + i < n; i++) printf("  %s\n", ui_cut(lines[top + i], (size_t)ui_cols - 4));
-        ui_body_end(room + 5, top + room < n ? "more below - down to scroll" : "", "up/down - scroll    esc - back");
+        if (room < 1) room = 1;
+        int last = top + room < n ? top + room : n;
+        for (int i = top; i < last; i++) printf("  %s\n", ui_cut(lines[i], (size_t)ui_cols - 4));
+        char pos[96];
+        if (n > room) snprintf(pos, sizeof pos, "lines %d-%d of %d", top + 1, last, n);
+        else snprintf(pos, sizeof pos, "all %d lines", n);
+        ui_body_end(room + 5, pos, "up/down - line   space/enter - page   b - up   esc - back");
         int k = ui_key();
         if (k == 'q' || k == 0) return;
         if (k == 'D' && top + room < n) top++;
-        if (k == 'U' && top > 0) top--;
+        else if (k == 'U' && top > 0) top--;
+        else if ((k == '\r' || k == 'B') && n > room) {
+            /* space/enter: page down, b: page up. A page that already fits
+             * must not jump to the last line. */
+            top += (k == '\r') ? room : -room;
+            if (top > n - room) top = n - room;
+            if (top < 0) top = 0;
+        }
     }
 }
 
@@ -1448,8 +1477,8 @@ static void ui_act_create(struct ui_cfg *c) {
         ui_restore();
         printf("\n  %s\n", msg);
         fflush(stdout);
+        ui_pause();                    /* keep the message visible */
         if (ui_begin() != 0) return;
-        ui_pause();
         if (sel == 1) f.name[0] = 0;   /* land on the name row, empty, ready to type */
         start_sel = sel;
     }
@@ -1547,6 +1576,28 @@ static void ui_act_create(struct ui_cfg *c) {
     }
 }
 
+/* Quick Run is Create without the form: show the saved values first, so the
+ * entry has an obvious purpose and nothing starts by accident. Enter on any row
+ * is "Run it" (the rows are read-only), Esc cancels. */
+static int ui_quick_confirm(const struct ui_cfg *c) {
+    char status[64];
+    ui_status(status, sizeof status);
+    struct uifield fields[] = {
+        { "image", (char *)c->image, 0, 4, NULL, 0, 0, 0, 0 },
+        { "name", (char *)c->name, 0, 4, NULL, 0, 0, 0, 0 },
+        { "ram", (char *)c->ram, 0, 4, NULL, 0, 0, 0, 0 },
+        { "cpu %", (char *)c->cpu, 0, 4, NULL, 0, 0, 0, 0 },
+        { "network", (char *)c->net, 0, 4, NULL, 0, 0, 0, 0 },
+        { "ports", (char *)c->ports, 0, 4, NULL, 0, 0, 0, 0 },
+        { "volume", (char *)c->volume, 0, 4, NULL, 0, 0, 0, 0 },
+        { "command", (char *)"(the image's default)", 0, 4, NULL, 0, 0, 0, 0 },
+    };
+    return ui_form_keys("Quick Run  -  a new container from the saved Settings",
+                        fields, 8, "Run it",
+                        "nothing starts until you choose Run it; change the values in Settings",
+                        status, "enter - Run it    esc - cancel", 0);
+}
+
 /* Run the saved settings, showing exactly what will be used first. */
 static void ui_act_run_saved(struct ui_cfg *c) {
     char msg[UI_LINE];
@@ -1555,9 +1606,11 @@ static void ui_act_run_saved(struct ui_cfg *c) {
         ui_restore();
         printf("\n  Settings: %s\n", msg);
         fflush(stdout);
-        if (ui_begin() == 0) ui_pause();
+        ui_pause();                    /* keep the reason visible */
+        (void)ui_begin();
         return;
     }
+    if (ui_quick_confirm(c) < 0) return;
     char *a[24];
     int n = 0;
     a[n++] = (char *)ui_self();
@@ -1605,8 +1658,8 @@ static void ui_act_settings(struct ui_cfg *c) {
         ui_restore();
         printf("\n  %s\n", msg);
         fflush(stdout);
+        ui_pause();                    /* keep the message visible */
         if (ui_begin() != 0) return;
-        ui_pause();
         if (sel == 1) c->name[0] = 0;
         start_sel = sel;
     }
@@ -1665,9 +1718,9 @@ static void ui_enter_container(const char *id, const char *note) {
     ui_take_terminal();
     /* `exit`, Ctrl-D, or `minicontainer` inside the container lands here: back
      * in the menu, not at the host prompt. ui_begin() re-installs SIGINT. */
-    if (ui_begin() != 0) { sigaction(SIGINT, &old_int, NULL); return; }
     if (rc == 127 || rc == EXIT_SETUP_ERROR || rc == EXIT_CHILD_ERROR)
-        ui_pause();                             /* let the user read the failure */
+        ui_pause();                             /* read the failure before the menu redraws */
+    if (ui_begin() != 0) { sigaction(SIGINT, &old_int, NULL); return; }
 }
 
 /* ---- catalog: a JSON list of ready images, fetched once and cached ---- */
@@ -1914,8 +1967,8 @@ static void ui_act_images_store(struct ui_cfg *c) {
             ui_restore();
             printf("\n  saved default image: %s  (%s)\n", names[r], ui_conf_path());
             fflush(stdout);
+            ui_pause();                    /* keep the message visible */
             if (ui_begin() != 0) return;
-            ui_pause();
             continue;
         }
         case 1:
@@ -2067,11 +2120,16 @@ static void ui_act_doctor(struct ui_cfg *c) {
     }
 }
 
-/* Ship: package an image for another machine / architecture, or take one in. */
-/* Ship: pack what this machine can run into ONE file, and unpack such a file.
+/* Ship: carry a whole container to another machine, or take one in.
  *
- * The file is self-contained (manifest.json + image.tar inside a gzip tar), so the
- * user only has to hand it over: no registry, no network, no second step. */
+ * An image bundle carries a program; this carries the project - the rootfs with
+ * everything you changed in it, plus the saved run settings - in one .tar.gz the
+ * user hands over themselves. No registry, no network, no second step. */
+static const char *ui_home_dir(void) {
+    const char *h = getenv("HOME");
+    return h && *h ? h : "/tmp";
+}
+
 static void ui_ship_done(const char *out) {
     char size[64] = "", sum[128] = "", buf[512];
     struct stat st;
@@ -2090,20 +2148,21 @@ static void ui_ship_done(const char *out) {
     snprintf(l_file, sizeof l_file, "  file     %s", out);
     snprintf(l_size, sizeof l_size, "  size     %s", size[0] ? size : "unknown");
     snprintf(l_sum, sizeof l_sum, "  sha256   %s", sum[0] ? sum : "(cannot read it back)");
-    ui_text_page("Done - one file",
+    ui_text_page("Done - the container is in one file",
                  (const char *const[]){
                      "",
                      l_file,
                      l_size,
                      l_sum,
                      "",
-                     "  This single file holds everything the other machine needs:",
-                     "    manifest.json   name, arch, size and sha256 of the image",
-                     "    image.tar       config, env, argv and the whole rootfs",
+                     "  This single file holds the container itself:",
+                     "    manifest.json   name, arch, size and sha256",
+                     "    container.tar   config, argv and the whole rootfs",
                      "",
-                     "  Hand it over however you like (mail, USB stick, scp) and on the",
-                     "  other machine open:  Ship -> Unpack a file onto this machine",
+                     "  On the other machine open:  Ship -> Unpack a file onto this",
+                     "  machine. It lands as a stopped container; start it there.",
                      "",
+                     "  Same CPU architecture only: a rootfs holds real binaries.",
                      "  Nothing is uploaded anywhere, and no network is used.",
                  }, 14);
 }
@@ -2112,115 +2171,73 @@ static void ui_act_ship(void) {
     int sel = ui_sel[ui_depth];
     for (;;) {
         static const char *const label[] = {
-            "Pack an image into one file  (single .tar.gz)",
-            "Pack it for another CPU architecture",
+            "Pack a container into one file  (single .tar.gz)",
             "Unpack a file onto this machine",
             "What is inside the file?",
         };
         static const char *const help[] = {
-            "everything the other machine needs, in one file you hand over yourself",
-            "the app is re-applied onto that arch's base, no qemu on either side",
-            "reads a file made by Ship here and puts the image in the store",
-            "manifest.json + image.tar - why it needs nothing else",
+            "the container you made: its files and its settings, in one file",
+            "puts the container here as STOPPED, then you start it",
+            "manifest.json + container.tar - what travels and what does not",
         };
         char status[64];
         ui_status(status, sizeof status);
-        int r = ui_menu("Ship  (one file in, one file out)", label, help, 4, &sel, UI_KEYS, status);
+        int r = ui_menu("Ship  (a container, not an image)", label, help, 3, &sel, UI_KEYS, status);
         ui_sel[ui_depth] = sel;
         if (r < 0) return;
 
-        if (r == 2) {
+        if (r == 1) {
             char out[UI_LINE];
-            snprintf(out, sizeof out, "%s/ship.tar.gz",
-                     getenv("HOME") && *getenv("HOME") ? getenv("HOME") : "/tmp");
+            snprintf(out, sizeof out, "%s/ship.tar.gz", ui_home_dir());
             if (ui_ask("file to unpack", out, out, sizeof out) < 0) continue;
-            char *a[4];
-            int m = 0;
-            a[m++] = (char *)ui_self();
-            a[m++] = (char *)"import";
-            a[m++] = out;
-            a[m] = NULL;
+            char *a[5] = { (char *)ui_self(), (char *)"ship", (char *)"--unpack", out, NULL };
             ui_run(a);
             continue;
         }
-        if (r == 3) {
-            ui_text_page("What is inside the file",
-                         (const char *const[]){
-                             "  The file is a normal .tar.gz with two members:",
-                             "",
-                             "    manifest.json   name, arch, size, sha256, created",
-                             "    image.tar       config.json + env + argv + the whole rootfs",
-                             "",
-                             "  Because all of it is inside, the target machine needs no registry,",
-                             "  no network and no Docker: unpack with Ship -> Unpack, then run the",
-                             "  image name that import prints.",
-                             "",
-                             "  The sha256 of image.tar is checked while unpacking, so a file that",
-                             "  was truncated or edited on the way is rejected instead of installed.",
-                             "  Add --verify=<key.pub> (CLI: minicontainer import FILE --verify=KEY)",
-                             "  if you also want the minisign signature checked.",
-                             "",
-                             "  Sizes: an app image on this box is a few MB once compressed, because",
-                             "  only the layers that differ from the base go into image.tar.",
-                         }, 17);
+        if (r == 2) {
+            char out[UI_LINE];
+            snprintf(out, sizeof out, "%s/ship.tar.gz", ui_home_dir());
+            if (ui_ask("file to look at", out, out, sizeof out) < 0) continue;
+            char *a[5] = { (char *)ui_self(), (char *)"ship", (char *)"--inspect", out, NULL };
+            ui_run(a);
             continue;
         }
 
-        /* r == 0 or 1: pack an image */
-        static char images[UI_ITEMS][64], archs[UI_ITEMS][16];
-        int n = ui_list_images(images, archs, UI_ITEMS);
+        /* r == 0: pick the container to pack. */
+        static char names[UI_ITEMS][64], states[UI_ITEMS][16], cmds[UI_ITEMS][96];
+        int n = ui_list_containers(names, states, cmds, UI_ITEMS);
         if (n <= 0) {
             ui_text_page("Ship", (const char *const[]){
                                     "",
-                                    "  There is no image in the store to pack yet.",
+                                    "  There is no container to pack yet.",
                                     "",
-                                    "  Build or pull one first:",
-                                    "    Images -> Browse the catalog",
-                                    "    Images -> Build an image from a Dockerfile",
-                                    "    minicontainer pull alpine:3.19",
-                                }, 9);
+                                    "  Make one first:  Create a container, then come back.",
+                                    "  The container keeps its files, so this is the project itself.",
+                                }, 5);
             continue;
         }
-        char img[80] = "", out[UI_LINE] = "", arch[16] = "x86_64";
-        snprintf(img, sizeof img, "%s", images[0]);
-        time_t now = time(NULL);
-        struct tm tmv;
-        localtime_r(&now, &tmv);
-        snprintf(out, sizeof out, "%s/ship-%s-%04d%02d%02d.tar.gz",
-                 getenv("HOME") && *getenv("HOME") ? getenv("HOME") : "/tmp",
-                 images[0], tmv.tm_year + 1900, tmv.tm_mon + 1, tmv.tm_mday);
-        static const char *const arches[] = { "x86_64", "aarch64", "armv7l" };
-        struct uifield f[3] = {
-            { "image", img, sizeof img, 5, NULL, 0, 0, 0, 0 },
-            { "output file", out, sizeof out, 0, NULL, 0, 0, 0, 0 },
-            { "target arch", arch, sizeof arch, 1, arches, 3, 0, 0, 0 },
-        };
-        int nf = (r == 1) ? 3 : 2;                     /* arch only matters for r == 1 */
-        if (ui_form(r == 1 ? "Pack for another architecture" : "Pack an image into one file",
-                    f, nf, "Pack",
-                    "the file is written here; you decide how it reaches the other machine",
-                    status, 0) < 0)
-            continue;
-        char *a[8];
-        int m = 0;
-        a[m++] = (char *)ui_self();
-        a[m++] = (char *)"export";
-        char fl[64];
-        if (r == 1) {
-            snprintf(fl, sizeof fl, "--arch=%s", arch);
-            a[m++] = fl;
+        static char rows[UI_ITEMS][UI_LINE];
+        const char *rl[UI_ITEMS], *hp[UI_ITEMS];
+        for (int i = 0; i < n; i++) {
+            snprintf(rows[i], UI_LINE, "%-18s %-8s %s", names[i], states[i], cmds[i]);
+            rl[i] = rows[i];
+            hp[i] = "pack this container, its files and its settings, into one file";
         }
-        a[m++] = img;
-        a[m++] = (char *)"-o";
-        a[m++] = out;
-        a[m] = NULL;
+        static int pick;
+        if (pick >= n) pick = 0;
+        int p = ui_menu_ex("Which container?", rl, hp, n, &pick,
+                           "up/down - move    enter - pack it    esc - back", status, 1);
+        if (p < 0) continue;
+        char out[UI_LINE];
+        snprintf(out, sizeof out, "%s/%s.tar.gz", ui_home_dir(), names[p]);
+        if (ui_ask("file to write", out, out, sizeof out) < 0) continue;
+        char *a[7] = { (char *)ui_self(), (char *)"ship", (char *)"--container",
+                       names[p], (char *)"-o", out, NULL };
         ui_run(a);
         struct stat st;
         if (stat(out, &st) == 0 && st.st_size > 0) ui_ship_done(out);
-        else ui_pause();
     }
 }
-
 /* Update: only the minicontainer binary itself (the app images are yours to ship). */
 /* Compare dotted numeric versions: <0 current older, 0 same, >0 current newer. */
 static int ui_vcmp(const char *a, const char *b) {
@@ -2235,10 +2252,14 @@ static int ui_vcmp(const char *a, const char *b) {
 }
 
 static void ui_act_update(void) {
+    /* MC_RELEASES_URL lets a test (and an air-gapped box) point this at a local
+     * JSON file; curl understands file://. The default is the real release feed. */
+    const char *url = getenv("MC_RELEASES_URL");
+    if (!url || !*url)
+        url = "https://api.github.com/repos/NAMKHANH145/TV-Box-Container/releases/latest";
     char body[8192] = "";
     char *c[] = { (char *)"/usr/bin/curl", (char *)"-fsSL", (char *)"--max-time", (char *)"12",
-                  (char *)"https://api.github.com/repos/NAMKHANH145/TV-Box-Container/releases/latest",
-                  NULL };
+                  (char *)url, NULL };
     run_capture(c, body, sizeof body);
     char latest[64] = "";
     char *tag = strstr(body, "\"tag_name\"");
@@ -2282,6 +2303,9 @@ static void ui_act_update(void) {
     lines[n++] = v_latest;
     lines[n++] = "";
     lines[n++] = status;
+    char l_asked[512];
+    snprintf(l_asked, sizeof l_asked, "  asked  curl -fsSL %s", url);
+    lines[n++] = l_asked;
     lines[n++] = "";
     if (newer) {
         lines[n++] = "  Only the minicontainer binary is replaced. Containers and images are untouched.";
@@ -2386,8 +2410,11 @@ static void ui_act_help(void) {
                          "   end, limits, image integrity, leftovers, NAT rules, a report.",
                          "",
                          "7  Ship",
-                         "   export an image for another CPU architecture, import a bundle,",
-                         "   save/load a tar, compare sha256, and the scp line to move it.",
+                         "   packs one container - its files and its settings - into a single",
+                         "   .tar.gz you hand to another machine, then unpacks it there as a",
+                         "   stopped container. Same CPU architecture only. Inspect shows what",
+                         "   is inside before you unpack. Nothing is uploaded.",
+                         "",
                          "",
                          "8  Update",
                          "   asks GitHub for the latest release and compares it with this",
@@ -2412,9 +2439,10 @@ static void ui_act_help(void) {
                          "copy      cp <id>:<path> <local>   cp <local> <id>:<path>",
                          "images    images | pull <ref> [--platform=linux/arm64] | rmi <name>",
                          "          save <name> -o <file.tar> | load <file.tar> [--tag=NAME]",
+                         "          export [--arch=x86_64] <image> -o <bundle> | import <bundle>",
                          "build     build -t name:tag [-f Dockerfile] [--no-cache] <context>",
-                         "ship      export [--arch=x86_64] [--base=REF] <image> -o <bundle>",
-                         "          import <bundle>",
+                         "ship      ship --container <id> -o <file>   a whole container, one file",
+                         "          ship --unpack <file> | ship --inspect <file>",
                          "svc       service create <name> <cmd...> | service gc",
                          "ops       metrics [--stdout|--dir=DIR] | watchdog [--pid=PID]",
                          "          gc [--dry-run] | check [--json] | version [--json]",
@@ -2464,23 +2492,23 @@ int do_menu(int argc, char **argv) {
     static const char *const label[] = {
         "Containers        list them, then open one",
         "Create a container",
-        "Quick Run         run the saved Settings defaults",
+        "Quick Run         run the saved Settings, shown first",
         "Images            catalog, pull, build, local store",
         "Settings          defaults for Create and Quick Run",
         "Doctor            check kernel, cgroup, network, storage",
-        "Ship              pack/unpack one .tar.gz file",
+        "Ship              move a container to another machine",
         "Update            check the newest release",
         "Help              keys, commands, docs",
         "Quit",
     };
     static const char *const help[] = {
         "enter - details, s - shell; with none, it opens Create",
-        "one form: image, name, ram, cpu, network, ports, volume, command",
-        "same as Create without the form; uses the saved Settings",
+        "one form; image, ports, volume and command are pickers",
+        "shows the saved values and the exact command first; nothing starts until Run it",
         "pull an image, build one, or see what is already stored",
         "edit the values Create and Quick Run start from",
-        "verify userns, cgroup v2, bridge and storage before you rely on it",
-        "move an image to another machine as one file, or unpack one",
+        "each check prints the command it runs and its output",
+        "packs a container (its files and config) into one file, or unpacks one",
         "compare this binary with the newest release",
         "what every key does, and the CLI behind each screen",
         "leave the menu; containers keep running",

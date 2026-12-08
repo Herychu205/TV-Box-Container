@@ -152,14 +152,15 @@ JSON
         bad "menu pty enter" "rc=$rc"
     fi
 
-    # 10. Ship is the "one file" screen: pack / pack for another arch / unpack / what is inside
+    # 10. Ship is the "container in one file" screen: pack / unpack / inspect
     ( sleep 1; printf '7'; sleep 0.8; printf 'q'; sleep 0.5; printf 'q'; sleep 0.5 ) \
         | timeout 30 script -qec "$MC menu" /dev/null >"$tmp/tui4" 2>&1
     rc=$?
-    if [ $rc -eq 0 ] && grep -aq "Ship  (one file in, one file out)" "$tmp/tui4" \
-        && grep -aq "Pack an image into one file" "$tmp/tui4" \
-        && grep -aq "Unpack a file onto this machine" "$tmp/tui4"; then
-        ok "menu (pty): Ship offers pack / pack for another arch / unpack / what is inside"
+    if [ $rc -eq 0 ] && grep -aq "Ship  (a container, not an image)" "$tmp/tui4" \
+        && grep -aq "Pack a container into one file" "$tmp/tui4" \
+        && grep -aq "Unpack a file onto this machine" "$tmp/tui4" \
+        && grep -aq "What is inside the file?" "$tmp/tui4"; then
+        ok "menu (pty): Ship offers pack a container / unpack / what is inside"
     else
         bad "menu pty ship" "rc=$rc"
     fi
@@ -300,6 +301,51 @@ JSON
         ok "menu (pty): volume picker stores HOST:CONTAINER for -v"
     else
         bad "menu pty volume value" "rc=$rc"
+    fi
+
+    # 21. Ship really packs the container: pick it, name the file, read the result
+    st="$tmp/shipstate"; mkdir -p "$st/app" "$tmp/shiproot/bin"
+    printf 'hi\n' >"$tmp/shiproot/bin/hi"
+    printf 'rootfs=%s\nimage=alpine-3.19\nnet=host\nram=64M\n' "$tmp/shiproot" >"$st/app/config"
+    printf '/bin/sh\000-i\000' >"$st/app/argv"
+    printf '/bin/sh -i\n' >"$st/app/cmd"
+    echo 0 >"$st/app/pid"
+    echo "$tmp/shiproot" >"$st/app/rootfs"
+    ( sleep 1; printf '7'; sleep 0.6; printf '\r'; sleep 0.6; printf '\r'; sleep 0.6
+      printf '%s\r' "$tmp/ship.tar.gz"; sleep 2
+      printf '\r'; sleep 0.6; printf 'q'; sleep 0.5; printf 'q'; sleep 0.5; printf 'q'; sleep 0.5 ) \
+        | timeout 40 script -qec "MC_STATE_BASE=$st MC_IMG_BASE=$tmp/shipimg $MC menu" /dev/null >"$tmp/tui16" 2>&1
+    rc=$?
+    if [ $rc -eq 0 ] && grep -aq "ship: container app -> $tmp/ship.tar.gz" "$tmp/tui16" \
+        && grep -aq "Done - the container is in one file" "$tmp/tui16" \
+        && tar tzf "$tmp/ship.tar.gz" 2>/dev/null | grep -q "container/rootfs/bin/hi"; then
+        ok "menu (pty): Ship packs the container (files + settings) into one file"
+    else
+        bad "menu pty ship pack" "rc=$rc"
+    fi
+
+    # 22. Update compares against a feed we control (file://) and shows the command
+    printf '{ "tag_name": "v9.9.9", "name": "fake" }\n' >"$tmp/rel.json"
+    ( sleep 1; printf '8'; sleep 1.2; printf 'q'; sleep 0.5; printf 'q'; sleep 0.5 ) \
+        | timeout 30 script -qec "MC_RELEASES_URL=file://$tmp/rel.json $MC menu" /dev/null >"$tmp/tui17" 2>&1
+    rc=$?
+    if [ $rc -eq 0 ] && grep -aq "update available" "$tmp/tui17" \
+        && grep -aq "9.9.9" "$tmp/tui17" && grep -aq "asked  curl -fsSL file://" "$tmp/tui17"; then
+        ok "menu (pty): Update reads the release feed, shows the command and the verdict"
+    else
+        bad "menu pty update" "rc=$rc"
+    fi
+
+    # 23. Help pages: a long page shows its position and space pages down
+    ( sleep 1; printf '9'; sleep 0.6; printf '\r'; sleep 0.6; printf ' '; sleep 0.6
+      printf 'q'; sleep 0.5; printf 'q'; sleep 0.5; printf 'q'; sleep 0.5 ) \
+        | timeout 30 script -qec "$MC menu" /dev/null >"$tmp/tui18" 2>&1
+    rc=$?
+    if [ $rc -eq 0 ] && grep -aq "lines 1-16 of 22" "$tmp/tui18" \
+        && grep -aq "lines 7-22 of 22" "$tmp/tui18" && grep -aq "b - up" "$tmp/tui18"; then
+        ok "menu (pty): Help pages show 'lines X-Y of N' and space moves down"
+    else
+        bad "menu pty help paging" "rc=$rc"
     fi
 else
     note "menu pty (no 'script' command to create a pty)"

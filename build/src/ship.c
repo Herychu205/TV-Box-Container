@@ -240,3 +240,394 @@ int do_import(const char *bundle, const char *key) {
     printf("  run: minicontainer run --image=%s\n", name);
     return 0;
 }
+
+/* ------------------------------------------------------------------ containers
+ *
+ * An image bundle carries a program. A container bundle carries the project:
+ * the whole rootfs plus the saved run config, so another machine can unpack it,
+ * `start` it, and be inside the same filesystem. Same-arch only: a rootfs holds
+ * binaries, unlike an image bundle that re-applies the app on the target base.
+ *
+ * bundle.tar.gz
+ *   manifest.json    {"kind":"container","name","arch","sha256","size","created"}
+ *   container.tar    config + argv + rootfs/
+ */
+
+/* The menu and the tests can point the state dir elsewhere (MC_STATE_BASE). */
+static const char *ship_state_base(void) {
+    const char *p = getenv("MC_STATE_BASE");
+    return p && *p ? p : STATE_BASE;
+}
+
+struct ship_manifest {
+    char kind[16], name[BUF_SIZE_MEDIUM], arch[BUF_SIZE_SMALL], sha[65], created[64];
+    long long size;
+};
+
+static int ship_manifest_read(const char *stage, struct ship_manifest *m) {
+    memset(m, 0, sizeof *m);
+    snprintf(m->kind, sizeof m->kind, "image");
+    char mpath[PATH_MAX];
+    fmt_path(mpath, sizeof mpath, "%s/manifest.json", stage);
+    char *js; jsmntok_t *t; int nt;
+    if (json_parse_file(mpath, &js, &t, &nt) < 0) return -1;
+    int k = json_obj_get(js, t, 0, "kind");
+    int nk = json_obj_get(js, t, 0, "name");
+    int ak = json_obj_get(js, t, 0, "arch");
+    int sk = json_obj_get(js, t, 0, "sha256");
+    int ck = json_obj_get(js, t, 0, "created");
+    if (k >= 0) json_tok_copy(js, &t[k], m->kind, sizeof m->kind);
+    if (nk >= 0) json_tok_copy(js, &t[nk], m->name, sizeof m->name);
+    if (ak >= 0) json_tok_copy(js, &t[ak], m->arch, sizeof m->arch);
+    if (sk >= 0) json_tok_copy(js, &t[sk], m->sha, sizeof m->sha);
+    if (ck >= 0) json_tok_copy(js, &t[ck], m->created, sizeof m->created);
+    json_free(js, t);
+    return 0;
+}
+
+/* Replace the rootfs= line with the path the bundle landed on. */
+static int ship_rewrite_rootfs(const char *cfg, const char *root) {
+    char tmp[PATH_MAX];
+    snprintf(tmp, sizeof tmp, "%s.tmp", cfg);
+    FILE *in = fopen(cfg, "r");
+    if (!in) return -1;
+    FILE *out = fopen(tmp, "w");
+    if (!out) { fclose(in); return -1; }
+    char line[PATH_MAX * 2];
+    int wrote = 0;
+    while (fgets(line, sizeof line, in)) {
+        if (strncmp(line, "rootfs=", 7) == 0) { fprintf(out, "rootfs=%s\n", root); wrote = 1; }
+        else fputs(line, out);
+    }
+    if (!wrote) fprintf(out, "rootfs=%s\n", root);
+    fclose(in);
+    if (fclose(out) != 0) return -1;
+    return rename(tmp, cfg);
+}
+
+static int ship_cp(const char *src, const char *dst) {
+    char *const cp[] = { "/usr/bin/cp", "-f", (char *)src, (char *)dst, NULL };
+    return run_wait(cp);
+}
+
+static int ship_mkdirs(const char *dir) {
+    char *const mk[] = { "/usr/bin/mkdir", "-p", (char *)dir, NULL };
+    return run_wait(mk);
+}
+
+int do_ship_container(const char *id, const char *out) {
+    if (!valid_name(id)) {
+        fprintf(stderr, "minicontainer: ship: invalid container id\n");
+        return 1;
+    }
+    char dir[PATH_MAX], f[PATH_MAX], cfg[PATH_MAX], rootfs[PATH_MAX];
+    snprintf(dir, sizeof dir, "%s/%s", ship_state_base(), id);
+    fmt_path(cfg, sizeof cfg, "%s/config", dir);
+    if (access(cfg, R_OK) != 0) {
+        fprintf(stderr, "minicontainer: ship: no container '%s' with a saved config\n", id);
+        return 1;
+    }
+    fmt_path(f, sizeof f, "%s/rootfs", dir);
+    if (read_small(f, rootfs, sizeof rootfs) < 0 || access(rootfs, F_OK) != 0) {
+        fprintf(stderr, "minicontainer: ship: container '%s' has no rootfs on disk\n", id);
+        return 1;
+    }
+    fmt_path(f, sizeof f, "%s/pid", dir);
+    {
+        char pb[64];
+        if (read_small(f, pb, sizeof pb) == 0 && atoi(pb) > 0 && kill((pid_t)atoi(pb), 0) == 0)
+            printf("ship: note: '%s' is running - files may change while they are packed\n", id);
+    }
+
+    char stage[] = "/var/tmp/mc-ship-XXXXXX";
+    if (!mkdtemp(stage)) {
+        fprintf(stderr, "minicontainer: ship: mkdtemp: %s\n", strerror(errno));
+        return 1;
+    }
+    char cdir[PATH_MAX], ccfg[PATH_MAX], cargv[PATH_MAX], srcargv[PATH_MAX], dstroot[PATH_MAX];
+    fmt_path(cdir, sizeof cdir, "%s/container", stage);
+    fmt_path(ccfg, sizeof ccfg, "%s/config", cdir);
+    fmt_path(cargv, sizeof cargv, "%s/argv", cdir);
+    fmt_path(srcargv, sizeof srcargv, "%s/argv", dir);
+    fmt_path(dstroot, sizeof dstroot, "%s/rootfs", cdir);
+    int rc = 1;
+    if (ship_mkdirs(cdir) != 0 || ship_cp(cfg, ccfg) != 0 || ship_cp(srcargv, cargv) != 0) {
+        fprintf(stderr, "minicontainer: ship: cannot stage the container\n");
+        goto out;
+    }
+    {   /* ps reads this one line; keep it with the bundle */
+        char srccmd[PATH_MAX], dstcmd[PATH_MAX];
+        fmt_path(srccmd, sizeof srccmd, "%s/cmd", dir);
+        fmt_path(dstcmd, sizeof dstcmd, "%s/cmd", cdir);
+        if (access(srccmd, R_OK) == 0) ship_cp(srccmd, dstcmd);
+    }
+    /* Hardlinks: no data copy when /var/tmp and the rootfs share a filesystem. */
+    {
+        char *const hl[] = { "/usr/bin/cp", "-al", rootfs, dstroot, NULL };
+        if (run_wait(hl) != 0) {
+            char *const rr[] = { "/usr/bin/rm", "-rf", dstroot, NULL };
+            run_wait(rr);
+            char *const cp[] = { "/usr/bin/cp", "-a", rootfs, dstroot, NULL };
+            if (run_wait(cp) != 0) {
+                fprintf(stderr, "minicontainer: ship: cannot copy the rootfs\n");
+                goto out;
+            }
+        }
+    }
+    char ctar[PATH_MAX];
+    fmt_path(ctar, sizeof ctar, "%s/container.tar", stage);
+    {
+        char *const tav[] = { "/usr/bin/tar", "-cf", ctar, "-C", cdir,
+                              "--numeric-owner", "--xattrs", "--xattrs-include=*", ".", NULL };
+        if (run_wait(tav) != 0) {
+            fprintf(stderr, "minicontainer: ship: cannot archive the container\n");
+            goto out;
+        }
+    }
+    char hex[65] = "", buf[BUF_SIZE_XLARGE];
+    {
+        char *const sh[] = { "/usr/bin/sha256sum", ctar, NULL };
+        if (run_capture(sh, buf, sizeof buf) != 0 || strlen(buf) < 64) {
+            fprintf(stderr, "minicontainer: ship: cannot hash container.tar\n");
+            goto out;
+        }
+        memcpy(hex, buf, 64);
+        hex[64] = 0;
+    }
+    struct stat st;
+    long long sz = (stat(ctar, &st) == 0) ? (long long)st.st_size : 0;
+    char ts[BUF_SIZE_SMALL];
+    time_t now = time(NULL);
+    struct tm tmv;
+    gmtime_r(&now, &tmv);
+    strftime(ts, sizeof ts, "%Y-%m-%dT%H:%M:%SZ", &tmv);
+    char mpath[PATH_MAX], mb[BUF_SIZE_XLARGE];
+    fmt_path(mpath, sizeof mpath, "%s/manifest.json", stage);
+    snprintf(mb, sizeof mb,
+             "{\n  \"kind\": \"container\",\n  \"name\": \"%s\",\n  \"arch\": \"%s\",\n"
+             "  \"sha256\": \"%s\",\n  \"size\": %lld,\n  \"created\": \"%s\"\n}\n",
+             id, MC_ARCH, hex, sz, ts);
+    write_file(mpath, mb);
+    {
+        char *const tav2[] = { "/usr/bin/tar", "-czf", (char *)out, "-C", stage, ".", NULL };
+        if (run_wait(tav2) != 0) {
+            fprintf(stderr, "minicontainer: ship: cannot write %s\n", out);
+            goto out;
+        }
+    }
+    printf("ship: container %s -> %s\n", id, out);
+    printf("  carries the whole rootfs and the saved settings; unpack it on a machine with %s\n", MC_ARCH);
+    rc = 0;
+out:
+    {
+        char *const r[] = { "/usr/bin/rm", "-rf", stage, NULL };
+        run_wait(r);
+    }
+    return rc;
+}
+
+/* Unpack a bundle. Container bundles land as a stopped container; an image
+ * bundle (made by `export`) is handed to do_import(). */
+int do_ship_unpack(const char *bundle) {
+    char stage[] = "/var/tmp/mc-ship-XXXXXX";
+    if (!mkdtemp(stage)) {
+        fprintf(stderr, "minicontainer: unpack: mkdtemp: %s\n", strerror(errno));
+        return 1;
+    }
+    char *const tav[] = { "/usr/bin/tar", "-xf", (char *)bundle, "-C", stage, NULL };
+    if (run_wait(tav) != 0) {
+        fprintf(stderr, "minicontainer: unpack: cannot read %s\n", bundle);
+        char *const r[] = { "/usr/bin/rm", "-rf", stage, NULL };
+        run_wait(r);
+        return 1;
+    }
+    struct ship_manifest m;
+    if (ship_manifest_read(stage, &m) < 0) {
+        char *const r[] = { "/usr/bin/rm", "-rf", stage, NULL };
+        run_wait(r);
+        return do_import(bundle, NULL);         /* no manifest: let import explain */
+    }
+    if (strcmp(m.kind, "container") != 0) {
+        char *const r[] = { "/usr/bin/rm", "-rf", stage, NULL };
+        run_wait(r);
+        return do_import(bundle, NULL);         /* an image bundle */
+    }
+    if (m.arch[0] && strcmp(m.arch, MC_ARCH) != 0) {
+        fprintf(stderr,
+                "minicontainer: unpack: this bundle is a %s container, this machine is %s.\n"
+                "  A rootfs cannot be re-applied like an image. Use an image bundle\n"
+                "  (minicontainer export/import) when the two machines differ.\n",
+                m.arch, MC_ARCH);
+        char *const r[] = { "/usr/bin/rm", "-rf", stage, NULL };
+        run_wait(r);
+        return 1;
+    }
+    if (!valid_name(m.name) || !m.sha[0]) {
+        fprintf(stderr, "minicontainer: unpack: manifest missing name/sha256\n");
+        char *const r[] = { "/usr/bin/rm", "-rf", stage, NULL };
+        run_wait(r);
+        return 1;
+    }
+    char ctar[PATH_MAX], hex[65] = "", buf[BUF_SIZE_XLARGE];
+    fmt_path(ctar, sizeof ctar, "%s/container.tar", stage);
+    {
+        char *const sh[] = { "/usr/bin/sha256sum", ctar, NULL };
+        if (run_capture(sh, buf, sizeof buf) != 0 || strlen(buf) < 64) {
+            fprintf(stderr, "minicontainer: unpack: container.tar missing\n");
+            char *const r[] = { "/usr/bin/rm", "-rf", stage, NULL };
+            run_wait(r);
+            return 1;
+        }
+        memcpy(hex, buf, 64);
+        hex[64] = 0;
+    }
+    if (strcmp(hex, m.sha) != 0) {
+        fprintf(stderr, "minicontainer: unpack: sha256 mismatch\n  expected: %s\n  actual  : %s\n",
+                m.sha, hex);
+        char *const r[] = { "/usr/bin/rm", "-rf", stage, NULL };
+        run_wait(r);
+        return 1;
+    }
+    char cdir[PATH_MAX];
+    fmt_path(cdir, sizeof cdir, "%s/c", stage);
+    if (ship_mkdirs(cdir) != 0) {
+        char *const r[] = { "/usr/bin/rm", "-rf", stage, NULL };
+        run_wait(r);
+        return 1;
+    }
+    {
+        char *const tx[] = { "/usr/bin/tar", "-xf", ctar, "-C", cdir,
+                             "--numeric-owner", "--xattrs", "--xattrs-include=*", NULL };
+        if (run_wait(tx) != 0) {
+            fprintf(stderr, "minicontainer: unpack: extraction failed\n");
+            char *const r[] = { "/usr/bin/rm", "-rf", stage, NULL };
+            run_wait(r);
+            return 1;
+        }
+    }
+    /* Pick a name nobody uses, in both the state dir and the container store. */
+    char final[BUF_SIZE_MEDIUM] = "";
+    for (int i = 0; i < 100 && !final[0]; i++) {
+        char try[BUF_SIZE_MEDIUM];
+        if (i == 0) snprintf(try, sizeof try, "%s", m.name);
+        else snprintf(try, sizeof try, "%s-%d", m.name, i);
+        char sd[PATH_MAX], rd[PATH_MAX];
+        snprintf(sd, sizeof sd, "%s/%s", ship_state_base(), try);
+        fmt_path(rd, sizeof rd, "%s/containers/%s", img_base(), try);
+        if (access(sd, F_OK) != 0 && access(rd, F_OK) != 0) snprintf(final, sizeof final, "%s", try);
+    }
+    if (!final[0]) {
+        fprintf(stderr, "minicontainer: unpack: too many copies of '%s' already here\n", m.name);
+        char *const r[] = { "/usr/bin/rm", "-rf", stage, NULL };
+        run_wait(r);
+        return 1;
+    }
+    char croot[PATH_MAX], dstroot[PATH_MAX], dstparent[PATH_MAX], dststate[PATH_MAX];
+    fmt_path(croot, sizeof croot, "%s/rootfs", cdir);
+    fmt_path(dstroot, sizeof dstroot, "%s/containers/%s/rootfs", img_base(), final);
+    fmt_path(dstparent, sizeof dstparent, "%s/containers/%s", img_base(), final);
+    snprintf(dststate, sizeof dststate, "%s/%s", ship_state_base(), final);
+    int ok = 0;
+    if (ship_mkdirs(dstparent) == 0) {
+        if (rename(croot, dstroot) == 0) ok = 1;
+        else {
+            char *const cp[] = { "/usr/bin/cp", "-a", croot, dstroot, NULL };
+            if (run_wait(cp) == 0) {
+                char *const rr[] = { "/usr/bin/rm", "-rf", croot, NULL };
+                run_wait(rr);
+                ok = 1;
+            }
+        }
+    }
+    char srcfg[PATH_MAX], srcargv[PATH_MAX], dstcfg[PATH_MAX], dstargv[PATH_MAX], dstptr[PATH_MAX];
+    fmt_path(srcfg, sizeof srcfg, "%s/config", cdir);
+    fmt_path(srcargv, sizeof srcargv, "%s/argv", cdir);
+    fmt_path(dstcfg, sizeof dstcfg, "%s/config", dststate);
+    fmt_path(dstargv, sizeof dstargv, "%s/argv", dststate);
+    fmt_path(dstptr, sizeof dstptr, "%s/rootfs", dststate);
+    if (!ok || ship_mkdirs(dststate) != 0 || ship_cp(srcfg, dstcfg) != 0 ||
+        ship_cp(srcargv, dstargv) != 0 || ship_rewrite_rootfs(dstcfg, dstroot) != 0) {
+        fprintf(stderr, "minicontainer: unpack: cannot install the container\n");
+        char *const r1[] = { "/usr/bin/rm", "-rf", dstparent, NULL };
+        run_wait(r1);
+        char *const r2[] = { "/usr/bin/rm", "-rf", dststate, NULL };
+        run_wait(r2);
+        char *const r3[] = { "/usr/bin/rm", "-rf", stage, NULL };
+        run_wait(r3);
+        return 1;
+    }
+    {
+        char srccmd[PATH_MAX], dstcmd[PATH_MAX];
+        fmt_path(srccmd, sizeof srccmd, "%s/cmd", cdir);
+        fmt_path(dstcmd, sizeof dstcmd, "%s/cmd", dststate);
+        if (access(srccmd, R_OK) == 0) ship_cp(srccmd, dstcmd);
+    }
+    write_file(dstptr, dstroot);
+    {
+        char pidp[PATH_MAX];
+        fmt_path(pidp, sizeof pidp, "%s/pid", dststate);
+        write_file(pidp, "0");
+    }
+    /* Say out loud about bind mounts: their host paths are not in the bundle. */
+    {
+        FILE *cf = fopen(dstcfg, "r");
+        if (cf) {
+            char line[PATH_MAX];
+            while (fgets(line, sizeof line, cf)) {
+                if (strncmp(line, "mount=", 6) == 0) {
+                    char *nl = strchr(line, '\n');
+                    if (nl) *nl = 0;
+                    printf("  note: it uses a bind mount: %s - that host path must exist here too\n",
+                           line + 6);
+                }
+            }
+            fclose(cf);
+        }
+    }
+    char *const r[] = { "/usr/bin/rm", "-rf", stage, NULL };
+    run_wait(r);
+    printf("unpacked: %s (stopped)\n", final);
+    printf("  files: %s\n", dstroot);
+    printf("  start: minicontainer start %s\n", final);
+    return 0;
+}
+
+int do_ship_inspect(const char *bundle) {
+    char stage[] = "/var/tmp/mc-ship-XXXXXX";
+    if (!mkdtemp(stage)) {
+        fprintf(stderr, "minicontainer: inspect: mkdtemp: %s\n", strerror(errno));
+        return 1;
+    }
+    char *const tav[] = { "/usr/bin/tar", "-xf", (char *)bundle, "-C", stage, NULL };
+    int rc = 1;
+    if (run_wait(tav) != 0) {
+        fprintf(stderr, "minicontainer: inspect: cannot read %s\n", bundle);
+    } else {
+        struct ship_manifest m;
+        if (ship_manifest_read(stage, &m) < 0) {
+            fprintf(stderr, "minicontainer: inspect: no manifest.json in %s\n", bundle);
+        } else {
+            printf("file:    %s\n", bundle);
+            printf("kind:    %s\n", strcmp(m.kind, "container") == 0
+                                       ? "container (files + settings)" : "image (a program)");
+            printf("name:    %s\n", m.name);
+            printf("arch:    %s\n", m.arch[0] ? m.arch : "(not recorded)");
+            printf("created: %s\n", m.created[0] ? m.created : "(not recorded)");
+            if (strcmp(m.kind, "container") == 0) {
+                printf("\ninside container.tar:\n");
+                printf("  config    the saved run settings (network, ram, cpu, ports, mounts)\n");
+                printf("  argv      the command the container runs\n");
+                printf("  rootfs/   the whole filesystem, including the project files\n");
+                printf("\nunpack it here:  minicontainer ship --unpack %s\n", bundle);
+                printf("then start it:   minicontainer start <name printed by unpack>\n");
+            } else {
+                printf("\ninside image.tar: config.json, env, argv, meta, rootfs/\n");
+                printf("unpack it here:  minicontainer import %s\n", bundle);
+            }
+            rc = 0;
+        }
+    }
+    char *const r[] = { "/usr/bin/rm", "-rf", stage, NULL };
+    run_wait(r);
+    return rc;
+}
