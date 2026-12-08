@@ -166,10 +166,11 @@ static void ui_header(const char *status) {
 
 /* Fill the body so the hint and the key line sit on the last two rows. */
 static void ui_body_end(int used, const char *hint, const char *keys) {
-    int blanks = ui_rows - used - 3;
+    int has_hint = hint && hint[0];
+    int blanks = ui_rows - used - 2 - (has_hint ? 1 : 0);
     for (int i = 0; i < blanks; i++) putchar('\n');
     ui_rule('-');
-    printf(" %s\n", hint && hint[0] ? ui_cut(hint, (size_t)ui_cols - 3) : "");
+    if (has_hint) printf(" %s\n", ui_cut(hint, (size_t)ui_cols - 3));
     printf(" %s\n", keys);
     fflush(stdout);
 }
@@ -1043,8 +1044,7 @@ static void ui_act_create(struct ui_cfg *c) {
     }
     for (;;) {
         if (ui_form("Create a container", fields, 9, "Create",
-                    "left/right changes; enter edits or picks an image. empty command = create + enter a shell",
-                    status, start_sel) < 0)
+                    "", status, start_sel) < 0)
             return;
         if (ui_name_ok(f.name)) break;
         ui_restore();
