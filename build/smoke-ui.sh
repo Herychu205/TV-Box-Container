@@ -152,34 +152,37 @@ JSON
         bad "menu pty enter" "rc=$rc"
     fi
 
-    # 9c. Ship pack: the path prompt must hand its default to the command
-    #     (ui_ask(p, buf, buf) used to wipe the buffer and ship ran with an empty -o)
+    # 9c. Ship asks for a name only: no folder, no extension, and no CLI plumbing
+    #     on screen (the old prompt asked for a path and ran with an empty -o).
     st2="$tmp/home"; mkdir -p "$st2"
     sleep 600 & squatter2=$!
     mkdir -p "$tmp/state2/packme"
     printf 'rootfs=/tmp/not-real\nimage=alpine-3.19\nnet=host\n' >"$tmp/state2/packme/config"
     printf '%s\n' "$squatter2" >"$tmp/state2/packme/pid"
     ( sleep 1; printf '7'; sleep 0.6; printf '\r'; sleep 0.8; printf '\r'; sleep 0.8
-      printf '\r'; sleep 2; printf 'q'; sleep 0.4; printf 'q'; sleep 0.4; printf 'q'; sleep 0.4 ) \
+      printf '\r'; sleep 2 ) \
         | timeout 30 script -qec "HOME=$st2 MC_STATE_BASE=$tmp/state2 $MC menu" /dev/null >"$tmp/tui5b" 2>&1
     rc=$?
     kill "$squatter2" 2>/dev/null
-    if [ $rc -eq 0 ] && grep -aq "file to write \[$st2/packme.tar.gz\]" "$tmp/tui5b" \
-        && grep -aq -- "-o $st2/packme.tar.gz" "$tmp/tui5b"; then
-        ok "menu (pty): Ship pack uses its default file name instead of an empty -o"
+    pkill -f "minicontainer menu" 2>/dev/null
+    if grep -aq "name for the file (folder and .tar.gz are added for you) \[packme\]" "$tmp/tui5b" \
+        && grep -aq "The container could not be packed" "$tmp/tui5b" \
+        && ! grep -aq "^  \$ ship" "$tmp/tui5b" \
+        && ! grep -aq "press Enter to go back" "$tmp/tui5b"; then
+        ok "menu (pty): Ship asks for a name only and hides the CLI plumbing"
     else
         bad "menu pty ship default path" "rc=$rc"
     fi
 
-    # 10. Ship is the "container in one file" screen: pack / unpack / inspect
+    # 10. Ship is the "container in one file" screen: pack / unpack / look inside
     ( sleep 1; printf '7'; sleep 0.8; printf 'q'; sleep 0.5; printf 'q'; sleep 0.5 ) \
         | timeout 30 script -qec "$MC menu" /dev/null >"$tmp/tui4" 2>&1
     rc=$?
-    if [ $rc -eq 0 ] && grep -aq "Ship  (a container, not an image)" "$tmp/tui4" \
-        && grep -aq "Pack a container into one file" "$tmp/tui4" \
+    if [ $rc -eq 0 ] && grep -aq "Ship  -  move a container to another machine" "$tmp/tui4" \
+        && grep -aq "Pack this container into one file" "$tmp/tui4" \
         && grep -aq "Unpack a file onto this machine" "$tmp/tui4" \
-        && grep -aq "What is inside the file?" "$tmp/tui4"; then
-        ok "menu (pty): Ship offers pack a container / unpack / what is inside"
+        && grep -aq "Look inside a file" "$tmp/tui4"; then
+        ok "menu (pty): Ship offers pack a container / unpack / look inside"
     else
         bad "menu pty ship" "rc=$rc"
     fi
@@ -322,8 +325,9 @@ JSON
         bad "menu pty volume value" "rc=$rc"
     fi
 
-    # 21. Ship really packs the container: pick it, name the file, read the result
-    st="$tmp/shipstate"; mkdir -p "$st/app" "$tmp/shiproot/bin"
+    # 21. Ship really packs the container: pick it, name the file, read the result.
+    #     The name is all the user types; the folder and .tar.gz are the tool's job.
+    st="$tmp/shipstate"; mkdir -p "$st/app" "$tmp/shiproot/bin" "$tmp/shiphome"
     printf 'hi\n' >"$tmp/shiproot/bin/hi"
     printf 'rootfs=%s\nimage=alpine-3.19\nnet=host\nram=64M\n' "$tmp/shiproot" >"$st/app/config"
     printf '/bin/sh\000-i\000' >"$st/app/argv"
@@ -331,14 +335,13 @@ JSON
     echo 0 >"$st/app/pid"
     echo "$tmp/shiproot" >"$st/app/rootfs"
     ( sleep 1; printf '7'; sleep 0.6; printf '\r'; sleep 0.6; printf '\r'; sleep 0.6
-      printf '%s\r' "$tmp/ship.tar.gz"; sleep 2
-      printf '\r'; sleep 0.6; printf 'q'; sleep 0.5; printf 'q'; sleep 0.5; printf 'q'; sleep 0.5 ) \
-        | timeout 40 script -qec "MC_STATE_BASE=$st MC_IMG_BASE=$tmp/shipimg $MC menu" /dev/null >"$tmp/tui16" 2>&1
+      printf 'bundle\r'; sleep 2
+      printf 'q'; sleep 0.5; printf 'q'; sleep 0.5; printf 'q'; sleep 0.5 ) \
+        | timeout 40 script -qec "HOME=$tmp/shiphome MC_STATE_BASE=$st MC_IMG_BASE=$tmp/shipimg $MC menu" /dev/null >"$tmp/tui16" 2>&1
     rc=$?
-    if [ $rc -eq 0 ] && grep -aq "ship: container app -> $tmp/ship.tar.gz" "$tmp/tui16" \
-        && grep -aq "Done - the container is in one file" "$tmp/tui16" \
-        && tar tzf "$tmp/ship.tar.gz" 2>/dev/null | grep -q "container/rootfs/bin/hi"; then
-        ok "menu (pty): Ship packs the container (files + settings) into one file"
+    if grep -aq "saved as   $tmp/shiphome/ship/bundle.tar.gz" "$tmp/tui16" \
+        && tar tzf "$tmp/shiphome/ship/bundle.tar.gz" 2>/dev/null | grep -q "container/rootfs/bin/hi"; then
+        ok "menu (pty): Ship packs the container into HOME/ship/<name>.tar.gz"
     else
         bad "menu pty ship pack" "rc=$rc"
     fi

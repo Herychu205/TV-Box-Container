@@ -2545,3 +2545,22 @@ vào `smoke-ui.sh`.
 - CI run `48127273332`: 4 build (x86_64/aarch64/armv7l/riscv64, size gate aarch64 qua), smoke-sdk,
   local-test 22.04 + 24.04, hardware-test (box), release — tất cả xanh; release `v2.3.3` 11 asset.
 - Box sau test: 0 container, 0 cgroup rác.
+
+## 2026-12-08 — v2.3.4: menu im lặng + Ship chỉ hỏi tên (đo trên box)
+
+Thay đổi: `ui_run_quiet()` cho mọi hành động menu (Create, Quick Run, Ship, stop/rm/logs/stats/
+inspect/cp) — không còn `$ command`, `[exit N]`, `-- press Enter to go back --`; lỗi hiện thành trang
+lý do. Ship chỉ hỏi **tên**, tự đặt `$HOME/ship/<tên>.tar.gz`, và in `saved as …` + size + sha256;
+unpack/inspect chọn từ danh sách file trong `$HOME/ship` (kèm dòng "Somewhere else - type a path").
+
+Đo được (box S905W + laptop):
+
+| Việc | Kết quả |
+|---|---|
+| `smoke-ui.sh` (laptop) | **27 PASS / 0 FAIL / 0 SKIP** |
+| `test.sh` (box, binary 2.3.4) | **201 PASS / 0 FAIL / 1 SKIP / 202** |
+| Ship menu, tên `12` | `saved as /root/ship/12.tar.gz`, 3 850 133 B, sha256 `ce86ceb4…` |
+| Chép file sang laptop x86_64 | `ship --inspect` đọc được (name app, arch aarch64); `ship --unpack` từ chối rc=1 đúng lý do (bundle aarch64, máy x86_64) |
+| Unpack cùng kiến trúc trên box | `unpacked: app-3 (stopped)`; start rồi `exec cat /tmp/marker` → `cross-machine-marker` |
+
+Dọn box sau test: 0 container, 0 cgroup rác, đã xoá `/root/ship` và `/root/12`.

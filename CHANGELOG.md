@@ -3,6 +3,30 @@
 All measured numbers refer to the environment recorded in
 [progress/VERIFICATION_LOG.md](progress/VERIFICATION_LOG.md). Hardware-only claims are marked.
 
+## 2.3.4 — 2026-12-08
+
+Menu nói chuyện như một sản phẩm, không như một terminal: bỏ hết phần "ống nước" (`$ run -d …`,
+`[exit N]`, `-- press Enter to go back --`) và để người dùng chỉ đặt **tên** cho file ship.
+
+### Changed
+
+- **Không còn in lệnh CLI / mã thoát trong menu.** Create, Quick Run, Ship, và các hành động của
+  container (`stop`, `rm`, `logs`, `stats`, `inspect`, `cp`) chạy qua `ui_run_quiet()`: chỉ hiện kết
+  quả. Việc hỏng thì hiện một trang lý do (output của lệnh), không phải log thô.
+- **Ship: chỉ hỏi tên.** Ô nhập là `name for the file (folder and .tar.gz are added for you) [app]`;
+  công cụ tự đặt thư mục (`$HOME/ship/`) và đuôi (`.tar.gz`), tên có sẵn đuôi cũng được chấp nhận.
+  Sau khi pack, trang kết quả ghi rõ `saved as /root/ship/<ten>.tar.gz` + size + sha256.
+- **Ship: unpack/inspect chọn từ danh sách.** Liệt kê các bundle trong `$HOME/ship/`, thêm dòng
+  "Somewhere else - type a path" cho file chép tay từ máy khác; kết quả là một trang ngắn
+  (`unpacked: app-2 (stopped)`, `start: minicontainer start app-2`).
+
+### Verified
+
+- `smoke-ui.sh` **27 PASS / 0 FAIL** (laptop), `test.sh` trên box **201 PASS / 0 FAIL / 1 SKIP / 202**.
+- Ship qua menu trên box: giữ đúng tên `demo` → `/root/ship/demo.tar.gz`, 3.6 MB, sha256 in trên màn hình.
+- File bundle aarch64 chép sang laptop x86_64: `ship --inspect` đọc được (kind/name/arch), còn
+  `ship --unpack` **từ chối** với rc=1 và lý do rõ ràng (rootfs là binary aarch64).
+
 ## 2.3.3 — 2026-12-08
 
 Ba lỗi của menu, tìm bằng cách tự lái TUI trên box qua pty (không phải suy đoán từ code).

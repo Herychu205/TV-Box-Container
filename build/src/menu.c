@@ -269,7 +269,9 @@ static void ui_take_terminal(void) {
 
 /* Run a child command at the real terminal, then come back to the menu. */
 static int ui_run_p(char *const *argv, int pause);
-static int ui_run_capture(char *const *argv, char *out, size_t outn, int pause);
+static int ui_run_quiet(char *const *argv, char *out, size_t outn);
+static void ui_show_text(const char *title, const char *text);
+static const char *ui_home_dir(void);
 
 static int ui_run(char *const *argv) {
     return ui_run_p(argv, 1);
@@ -301,6 +303,39 @@ static int ui_run_p(char *const *argv, int pause) {
     return rc;
 }
 
+/* Run a child with no plumbing on screen: no "$ command", no "[exit N]", no
+ * extra Enter. Menu actions use this so the user sees the result, not the CLI.
+ * stdout and stderr are kept in 'out' so a failure can be shown as a page. */
+static int ui_run_quiet(char *const *argv, char *out, size_t outn) {
+    if (outn) out[0] = 0;
+    int fds[2];
+    if (pipe(fds) < 0) return ui_run_p(argv, 0);
+    pid_t p = fork();
+    if (p == 0) {
+        close(fds[0]);
+        dup2(fds[1], STDOUT_FILENO);
+        dup2(fds[1], STDERR_FILENO);
+        close(fds[1]);
+        execv(argv[0], argv);
+        _exit(127);
+    }
+    close(fds[1]);
+    size_t used = 0;
+    char buf[256];
+    ssize_t r;
+    while ((r = read(fds[0], buf, sizeof buf)) > 0) {
+        if (outn && used + (size_t)r + 1 < outn) {
+            memcpy(out + used, buf, (size_t)r);
+            used += (size_t)r;
+            out[used] = 0;
+        }
+    }
+    close(fds[0]);
+    int st = 0;
+    while (waitpid(p, &st, 0) < 0 && errno == EINTR) {}
+    return WIFEXITED(st) ? WEXITSTATUS(st) : 1;
+}
+
 /* Last non-empty line of captured output: that is the id the runtime used. */
 static void ui_last_line(const char *s, char *out, size_t n) {
     out[0] = 0;
@@ -319,48 +354,10 @@ static void ui_last_line(const char *s, char *out, size_t n) {
 }
 
 
-/* Run and also capture stdout, so the Create flow can learn the name the runtime
- * actually used (run suffixes duplicates: app -> app-1 -> app-2). */
-static int ui_run_capture(char *const *argv, char *out, size_t outn, int pause) {
-    if (outn) out[0] = 0;
-    ui_restore();
-    printf("\n  $");
-    for (int i = 1; argv[i]; i++) printf(" %s", argv[i]);
-    putchar('\n');
-    fflush(stdout);
+/* Run a child with no plumbing on screen: no "$ command", no "[exit N]", no
+ * extra Enter. Menu actions use this so the user sees the result, not the CLI.
+ * stdout and stderr are kept in 'out' so a failure can be shown as a page. */
 
-    int fds[2];
-    if (pipe(fds) < 0) return ui_run_p(argv, pause);
-    int rc = 1;
-    pid_t p = fork();
-    if (p == 0) {
-        close(fds[0]);
-        dup2(fds[1], STDOUT_FILENO);
-        close(fds[1]);
-        execv(argv[0], argv);
-        _exit(127);
-    }
-    close(fds[1]);
-    size_t used = 0;
-    char buf[256];
-    ssize_t r;
-    while ((r = read(fds[0], buf, sizeof buf)) > 0) {
-        fwrite(buf, 1, (size_t)r, stdout);            /* still show it */
-        if (outn && used + (size_t)r < outn) {
-            memcpy(out + used, buf, (size_t)r);
-            used += (size_t)r;
-            out[used] = 0;
-        }
-    }
-    close(fds[0]);
-    if (p > 0) { int st = 0; while (waitpid(p, &st, 0) < 0 && errno == EINTR) {} rc = WIFEXITED(st) ? WEXITSTATUS(st) : 1; }
-    printf("\n  [exit %d]\n", rc);
-    fflush(stdout);
-    ui_take_terminal();
-    if (pause) ui_pause();                     /* output stays on screen until Enter */
-    if (ui_begin() != 0) return rc;
-    return rc;
-}
 
 static const char *ui_self(void) {
     static char exe[PATH_MAX];
@@ -1348,9 +1345,17 @@ static void ui_container_details(const char *id, struct ui_cfg *c) {
     }
     }
     a[m] = NULL;
-    /* Pause only when there is text worth reading, or when it failed. A
-     * successful start/stop/rm changes the state column, which is the feedback. */
-    ui_run_p(a, ops[ra] == OP_LOGS || ops[ra] == OP_STATS || ops[ra] == OP_INSPECT || ops[ra] == OP_CP);
+    /* No "$ command" and no "[exit N]" here: the menu runs this for the user.
+     * Actions whose output *is* the result open a page; start/stop/restart/rm
+     * just change the state column, and a failure shows its own reason. */
+    static char body[8192];
+    body[0] = 0;
+    int rc = ui_run_quiet(a, body, sizeof body);
+    if (ops[ra] == OP_LOGS || ops[ra] == OP_STATS || ops[ra] == OP_INSPECT || ops[ra] == OP_CP) {
+        ui_show_text(id, body);
+        return;
+    }
+    if (rc != 0) ui_show_text("That did not work", body);
     (void)c;
 }
 
@@ -1515,18 +1520,17 @@ static void ui_act_create(struct ui_cfg *c) {
     *c = f;
     ui_cfg_save(c);
 
-    char out[256] = "";
-    int rc = ui_run_capture(a, out, sizeof out, 0);
+    char out[1024] = "";
+    int rc = ui_run_quiet(a, out, sizeof out);
     if (!det) {
-        /* Foreground run (detach=no): its output is the result. Hold it so the
-         * redraw does not wipe it away. */
-        ui_pause();
+        /* Foreground run (detach=no): its output is the result. */
+        ui_show_text(f.name, out);
         return;
     }
     if (rc != 0) {
-        /* `run` refused (no image, wrong arch, no root...): it already said why
-         * on screen. Hold it there so the reason can be read. */
-        ui_pause();
+        /* `run` refused (no image, wrong arch, no root...): show its reason as a
+         * page, not as a raw terminal dump. */
+        ui_show_text("The container did not start", out);
         return;
     }
     /* run suffixes a duplicate name (app -> app-1), so enter what it printed. */
@@ -1546,14 +1550,15 @@ static void ui_act_create(struct ui_cfg *c) {
         for (int i = 0; i < 12 && !ui_container_alive(actual); i++) usleep(150 * 1000);
     }
     if (det && !ui_container_alive(actual)) {
-        char cmdline[256];
-        snprintf(cmdline, sizeof cmdline, "%s logs --tail=10 %s 2>&1 | tail -5", ui_self(), actual);
-        ui_restore();
-        printf("\n  %s exited right after it started - nothing to enter.\n", actual);
-        if (note[0]) printf("  Note: %s\n", note);
-        printf("  leave the command empty to get a shell, or give a long-running one.\n\n");
-        fflush(stdout);
-        ui_shell(cmdline);                       /* it pauses once; do not add another */
+        char logs[2048] = "";
+        char *lg[] = { (char *)ui_self(), (char *)"logs", (char *)"--tail=5", actual, NULL };
+        ui_run_quiet(lg, logs, sizeof logs);
+        char page[UI_LINE * 3];
+        snprintf(page, sizeof page,
+                 "%s exited right after it started - there is nothing to enter.\n\n"
+                 "Leave the command empty to get a shell, or give a long-running one.\n\n%s",
+                 actual, logs);
+        ui_show_text("The container did not stay up", page);
         return;
     }
     /* Created and running: offer to go inside, the way `conda create -n x` then
@@ -1632,9 +1637,9 @@ static void ui_act_run_saved(struct ui_cfg *c) {
     a[n++] = (char *)"while :; do sleep 3600; done";
     a[n] = NULL;
 
-    char out[256] = "";
-    int rc = ui_run_capture(a, out, sizeof out, 0);
-    if (rc != 0) { ui_pause(); return; }        /* run already said why */
+    char out[1024] = "";
+    int rc = ui_run_quiet(a, out, sizeof out);
+    if (rc != 0) { ui_show_text("The container did not start", out); return; }
     char actual[64] = "";
     ui_last_line(out, actual, sizeof actual);
     if (!actual[0]) snprintf(actual, sizeof actual, "%s", c->name);
@@ -1644,10 +1649,8 @@ static void ui_act_run_saved(struct ui_cfg *c) {
                  c->name, actual);
     for (int i = 0; i < 12 && !ui_container_alive(actual); i++) usleep(150 * 1000);
     if (!ui_container_alive(actual)) {
-        ui_restore();
-        printf("\n  %s exited right after it started - nothing to enter.\n\n", actual);
-        fflush(stdout);
-        ui_pause();
+        ui_show_text("The container did not stay up",
+                     "It exited right after it started, so there is nothing to enter.");
         return;
     }
     ui_enter_container(actual, note[0] ? note : NULL);
@@ -2151,6 +2154,68 @@ static void ui_act_doctor(struct ui_cfg *c) {
  * An image bundle carries a program; this carries the project - the rootfs with
  * everything you changed in it, plus the saved run settings - in one .tar.gz the
  * user hands over themselves. No registry, no network, no second step. */
+/* Show text captured from a child as one page (errors, command output). */
+static void ui_show_text(const char *title, const char *text) {
+    static char lines[40][UI_LINE];
+    const char *lp[40];
+    int n = 0;
+    for (const char *p = text; p && *p && n < 40;) {
+        const char *e = strchr(p, '\n');
+        size_t len = e ? (size_t)(e - p) : strlen(p);
+        if (len >= UI_LINE) len = UI_LINE - 1;
+        memcpy(lines[n], p, len);
+        lines[n][len] = 0;
+        while (len && (lines[n][len - 1] == '\r' || lines[n][len - 1] == ' ')) lines[n][--len] = 0;
+        lp[n] = lines[n];
+        n++;
+        p = e ? e + 1 : NULL;
+    }
+    if (n == 0) { snprintf(lines[0], UI_LINE, "  (it printed nothing)"); lp[0] = lines[0]; n = 1; }
+    ui_text_page(title, lp, n);
+}
+
+/* "<name>" -> "$HOME/ship/<name>.tar.gz": the user types a name, we own the
+ * folder and the extension. Refuses an empty name or one with a slash. */
+static int ui_ship_path(const char *name, char *path, size_t n) {
+    while (*name == ' ') name++;
+    char clean[128];
+    snprintf(clean, sizeof clean, "%s", name);
+    size_t l = strlen(clean);
+    if (l > 7 && !strcmp(clean + l - 7, ".tar.gz")) clean[l - 7] = 0;   /* typed the suffix too */
+    for (l = strlen(clean); l && clean[l - 1] == ' '; l--) clean[l - 1] = 0;
+    if (!clean[0] || strchr(clean, '/') || !strcmp(clean, ".") || !strcmp(clean, "..")) return -1;
+    char dir[PATH_MAX];
+    snprintf(dir, sizeof dir, "%s/ship", ui_home_dir());
+    mkdir(dir, 0755);
+    snprintf(path, n, "%s/%s.tar.gz", dir, clean);
+    return 0;
+}
+
+/* Bundles already in $HOME/ship, newest-looking first (plain name order). */
+static int ui_ship_files(char names[][80], int max) {
+    char dir[PATH_MAX];
+    snprintf(dir, sizeof dir, "%s/ship", ui_home_dir());
+    DIR *d = opendir(dir);
+    if (!d) return 0;
+    int n = 0;
+    struct dirent *e;
+    while ((e = readdir(d)) && n < max) {
+        size_t l = strlen(e->d_name);
+        if (l < 8 || strcmp(e->d_name + l - 7, ".tar.gz")) continue;
+        snprintf(names[n], 80, "%s", e->d_name);
+        n++;
+    }
+    closedir(d);
+    for (int i = 1; i < n; i++) {                    /* insertion sort */
+        char t[80];
+        snprintf(t, sizeof t, "%s", names[i]);
+        int j = i - 1;
+        while (j >= 0 && strcmp(names[j], t) > 0) { snprintf(names[j + 1], 80, "%s", names[j]); j--; }
+        snprintf(names[j + 1], 80, "%s", t);
+    }
+    return n;
+}
+
 static const char *ui_home_dir(void) {
     const char *h = getenv("HOME");
     return h && *h ? h : "/tmp";
@@ -2171,65 +2236,99 @@ static void ui_ship_done(const char *out) {
         snprintf(sum, sizeof sum, "%s", hex);
     }
     char l_file[PATH_MAX + 8], l_size[80], l_sum[100];
-    snprintf(l_file, sizeof l_file, "  file     %s", out);
-    snprintf(l_size, sizeof l_size, "  size     %s", size[0] ? size : "unknown");
-    snprintf(l_sum, sizeof l_sum, "  sha256   %s", sum[0] ? sum : "(cannot read it back)");
-    ui_text_page("Done - the container is in one file",
+    snprintf(l_file, sizeof l_file, "  saved as   %s", out);
+    snprintf(l_size, sizeof l_size, "  size       %s", size[0] ? size : "unknown");
+    snprintf(l_sum, sizeof l_sum, "  sha256     %s", sum[0] ? sum : "(cannot read it back)");
+    ui_text_page("Saved - the whole container is in that one file",
                  (const char *const[]){
                      "",
                      l_file,
                      l_size,
                      l_sum,
                      "",
-                     "  This single file holds the container itself:",
-                     "    manifest.json   name, arch, size and sha256",
-                     "    container.tar   config, argv and the whole rootfs",
+                     "  Move that file to the other machine however you like (USB, scp, -",
+                     "  it is one ordinary file). There: Ship -> Unpack, then start it.",
                      "",
-                     "  On the other machine open:  Ship -> Unpack a file onto this",
-                     "  machine. It lands as a stopped container; start it there.",
-                     "",
-                     "  Same CPU architecture only: a rootfs holds real binaries.",
-                     "  Nothing is uploaded anywhere, and no network is used.",
-                 }, 14);
+                     "  Only a machine with the same CPU architecture can run it.",
+                 }, 9);
+}
+
+/* Ask for a bundle the user wants to read or unpack: pick one from $HOME/ship,
+ * or type a path when the file lives somewhere else. */
+static int ui_ask_bundle(const char *title, char *path, size_t n) {
+    static char files[UI_ITEMS][80];
+    int nf = ui_ship_files(files, UI_ITEMS);
+    char status[64];
+    ui_status(status, sizeof status);
+    if (nf <= 0) {
+        char in[UI_LINE] = "";
+        if (ui_ask("file", "", in, sizeof in) < 0 || !in[0]) return -1;
+        snprintf(path, n, "%s", in);
+        return 0;
+    }
+    static char rows[UI_ITEMS + 1][UI_LINE];
+    const char *rl[UI_ITEMS + 1], *hp[UI_ITEMS + 1];
+    for (int i = 0; i < nf; i++) {
+        snprintf(rows[i], UI_LINE, "%s", files[i]);
+        rl[i] = rows[i];
+        hp[i] = "in your ship folder";
+    }
+    snprintf(rows[nf], UI_LINE, "Somewhere else - type a path");
+    rl[nf] = rows[nf];
+    hp[nf] = "a file you copied here yourself";
+    static int pick;
+    if (pick > nf) pick = 0;
+    int p = ui_menu_ex(title, rl, hp, nf + 1, &pick,
+                       "up/down - move    enter - choose    esc - back", status, 1);
+    if (p < 0) return -1;
+    if (p == nf) {
+        char in[UI_LINE] = "";
+        if (ui_ask("path of the file", "", in, sizeof in) < 0 || !in[0]) return -1;
+        snprintf(path, n, "%s", in);
+        return 0;
+    }
+    snprintf(path, n, "%s/ship/%s", ui_home_dir(), files[p]);
+    return 0;
 }
 
 static void ui_act_ship(void) {
     int sel = ui_sel[ui_depth];
     for (;;) {
         static const char *const label[] = {
-            "Pack a container into one file  (single .tar.gz)",
+            "Pack this container into one file",
             "Unpack a file onto this machine",
-            "What is inside the file?",
+            "Look inside a file",
         };
         static const char *const help[] = {
-            "the container you made: its files and its settings, in one file",
+            "the container with its files and settings, as one ordinary file",
             "puts the container here as STOPPED, then you start it",
-            "manifest.json + container.tar - what travels and what does not",
+            "the name, the architecture and what the file holds",
         };
         char status[64];
         ui_status(status, sizeof status);
-        int r = ui_menu("Ship  (a container, not an image)", label, help, 3, &sel, UI_KEYS, status);
+        int r = ui_menu("Ship  -  move a container to another machine", label, help, 3, &sel,
+                        UI_KEYS, status);
         ui_sel[ui_depth] = sel;
         if (r < 0) return;
 
-        if (r == 1) {
-            char out[UI_LINE];
-            snprintf(out, sizeof out, "%s/ship.tar.gz", ui_home_dir());
-            if (ui_ask("file to unpack", out, out, sizeof out) < 0) continue;
-            char *a[5] = { (char *)ui_self(), (char *)"ship", (char *)"--unpack", out, NULL };
-            ui_run(a);
-            continue;
-        }
-        if (r == 2) {
-            char out[UI_LINE];
-            snprintf(out, sizeof out, "%s/ship.tar.gz", ui_home_dir());
-            if (ui_ask("file to look at", out, out, sizeof out) < 0) continue;
-            char *a[5] = { (char *)ui_self(), (char *)"ship", (char *)"--inspect", out, NULL };
-            ui_run(a);
+        if (r != 0) {
+            char path[PATH_MAX] = "";
+            char body[4096] = "";
+            if (ui_ask_bundle(r == 1 ? "Unpack which file?" : "Which file?", path, sizeof path) < 0)
+                continue;
+            char *a[] = { (char *)ui_self(), (char *)"ship",
+                          (char *)(r == 1 ? "--unpack" : "--inspect"), path, NULL };
+            if (ui_run_quiet(a, body, sizeof body) != 0) {
+                ui_show_text(r == 1 ? "That file cannot be unpacked here"
+                                    : "That file cannot be read here", body);
+                continue;
+            }
+            ui_show_text(r == 1 ? "Unpacked - the container is on this machine"
+                                : "Inside that file", body);
             continue;
         }
 
-        /* r == 0: pick the container to pack. */
+        /* Pack: pick the container, then a name. We own the folder and the suffix. */
         static char names[UI_ITEMS][64], states[UI_ITEMS][16], cmds[UI_ITEMS][96];
         int n = ui_list_containers(names, states, cmds, UI_ITEMS);
         if (n <= 0) {
@@ -2238,7 +2337,7 @@ static void ui_act_ship(void) {
                                     "  There is no container to pack yet.",
                                     "",
                                     "  Make one first:  Create a container, then come back.",
-                                    "  The container keeps its files, so this is the project itself.",
+                                    "  A container keeps its files, so it is the project itself.",
                                 }, 5);
             continue;
         }
@@ -2247,23 +2346,37 @@ static void ui_act_ship(void) {
         for (int i = 0; i < n; i++) {
             snprintf(rows[i], UI_LINE, "%-18s %-8s %s", names[i], states[i], cmds[i]);
             rl[i] = rows[i];
-            hp[i] = "pack this container, its files and its settings, into one file";
+            hp[i] = "its files and settings travel together";
         }
         static int pick;
         if (pick >= n) pick = 0;
         int p = ui_menu_ex("Which container?", rl, hp, n, &pick,
                            "up/down - move    enter - pack it    esc - back", status, 1);
         if (p < 0) continue;
-        char out[UI_LINE];
-        snprintf(out, sizeof out, "%s/%s.tar.gz", ui_home_dir(), names[p]);
-        if (ui_ask("file to write", out, out, sizeof out) < 0) continue;
-        char *a[7] = { (char *)ui_self(), (char *)"ship", (char *)"--container",
-                       names[p], (char *)"-o", out, NULL };
-        ui_run(a);
-        struct stat st;
-        if (stat(out, &st) == 0 && st.st_size > 0) ui_ship_done(out);
+
+        /* Name only: no folder to remember, no .tar.gz to type. */
+        char name[UI_LINE];
+        snprintf(name, sizeof name, "%s", names[p]);
+        if (ui_ask("name for the file (folder and .tar.gz are added for you)", name, name,
+                   sizeof name) < 0)
+            continue;
+        char path[PATH_MAX];
+        if (ui_ship_path(name, path, sizeof path) != 0) {
+            ui_show_text("That name cannot be used",
+                         "Use letters, digits, - and _ only. No folders, no extension needed.");
+            continue;
+        }
+        char body[4096] = "";
+        char *a[] = { (char *)ui_self(), (char *)"ship", (char *)"--container",
+                      names[p], (char *)"-o", path, NULL };
+        if (ui_run_quiet(a, body, sizeof body) != 0) {
+            ui_show_text("The container could not be packed", body);
+            continue;
+        }
+        ui_ship_done(path);
     }
 }
+
 /* Update: only the minicontainer binary itself (the app images are yours to ship). */
 /* Compare dotted numeric versions: <0 current older, 0 same, >0 current newer. */
 static int ui_vcmp(const char *a, const char *b) {
