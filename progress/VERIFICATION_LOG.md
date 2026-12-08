@@ -2408,3 +2408,56 @@ tvbox:~#minicontainer                        <- second run
 
   `stopped_lines=0`, no `fgtest` left in `ps`. This exercises the new
   `ui_take_terminal()` in `ui_run_capture()`.
+
+## 2026-12-08 — Create form: pickers only, feasible values only
+
+- Reported: Create accepted `ports 1` with `network host`, then `run` refused
+  (`-p needs --net=bridge`); the command field stored `^[` when Esc was pressed;
+  everything had to be typed by hand.
+- `build/src/menu.c`:
+  - `ports` (kind 6) is a picker of **free** host ports, checked with
+    `bind(0.0.0.0:port)`; each row is `host N -> container N` (container ports are
+    >= 1024 because mapped root cannot bind low ports). Choosing a port sets
+    `network` to `bridge`; changing network away from bridge clears `ports`.
+  - `volume` (kind 7) is a directory browser: only existing host directories are
+    listed, `[ Use /path ]` stores `HOST:CONTAINER`, and Create/Quick Run now pass
+    `-v` (was `--mount`, which wanted `type:src:dst`).
+  - `command` (kind 8) is a preset list (`/bin/sh -i`, `/bin/sh`, `sleep 3600`,
+    `(none)`); typing is only behind "Type a custom command...".
+  - `ui_ask()` reads in raw mode: Esc cancels (prints `(cancelled)`), arrows and
+    other control bytes are ignored, so no more `^[` in a value.
+  - `ui_cfg_load()` drops an invalid `ports`/`volume` and forces
+    `net=bridge` when ports are set; `ui_cfg_check()` refuses, with the row to
+    fix, an image not in the store, an image for another arch, a bad name, ports
+    without bridge, ports that are not `HOST:CONTAINER` with container >= 1024,
+    and a volume whose host directory is gone.
+  - The image picker maps a pulled ref to its store name
+    (`busybox:latest` -> `busybox-latest`) and labels an image for another arch.
+- `smoke-ui.sh` 23/0 (5 new pty cases: ports picker, volume browser, volume
+  `HOST:CONTAINER`, command presets, Esc cancels a prompt, ref -> store name).
+  `smoke-docker` 23/0, `smoke-sdk` 11/0.
+- aarch64 CI flags: **329.672 B** (gate 344.064), sha256 `7fed47ca…`, deployed to
+  the box.
+- On the box, starting from the exact broken config
+  (`image=busybox:latest name=busybox-test ram=256M cpu=11 net=host ports=1 detach=0`):
+  the form opened with `ports (none)` (the `1` was dropped at load); the port
+  picker set `network bridge` and `ports 8080:8080`; the command picker's custom
+  row accepted `httpd -f -p 8080`; Create ran
+
+```
+run -d --name busybox-test --image busybox:latest --ram 256M --cpu 11 --net bridge --publish 8080:8080 httpd -f -p 8080
+  [exit 0]
+```
+
+  `curl http://127.0.0.1:8080/` -> **404** (the server answered; no index file),
+  `ps`: `busybox-test RUNNING ... httpd -f -p 8080`.
+- Volume on the box, same form: browser -> `/opt` -> `[ Use /opt ]` produced
+
+```
+run -d --name voltest --image busybox:latest --ram 64M --cpu 50 --net host -v /opt:/opt sleep 3600
+```
+
+  and `minicontainer exec voltest ls /opt` printed the host's `/opt`
+  (`actions-runner alpine containerd mc-demo rootfs ...`), so the bind is real.
+  Both test containers were removed; `ps` is back to `app` only, and the cgroup
+  list has only `app`'s cgroup.

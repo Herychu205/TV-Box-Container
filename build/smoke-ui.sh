@@ -177,12 +177,13 @@ JSON
     fi
 
     # 12. the image field is a picker (up/down/enter), not a typed ref
-    mkdir -p "$tmp/store2/images/aa" "$tmp/store2/images/bb"
+    mkdir -p "$tmp/store2/images/aa" "$tmp/store2/images/bb" "$tmp/store2/images/alpine-3.19"
     printf 'arch=aarch64\n' >"$tmp/store2/images/aa/meta"
     printf 'arch=aarch64\n' >"$tmp/store2/images/bb/meta"
+    : >"$tmp/store2/images/alpine-3.19/meta"      # arch unknown: usable here
     conf2="$tmp/etc/ui2.conf"
     printf 'image=alpine-3.19\nname=app\nram=64M\ncpu=50\nnet=host\ndetach=1\n' >"$conf2"
-    ( sleep 1; printf '2'; sleep 0.8; printf '\r'; sleep 0.8; printf '\033[B'; sleep 0.4
+    ( sleep 1; printf '2'; sleep 0.8; printf '\r'; sleep 0.8; printf '\033[A'; sleep 0.4
       printf '\r'; sleep 0.8; printf '\033'; sleep 0.5; printf '\033'; sleep 0.5; printf 'q' ) \
         | timeout 30 script -qec "MC_UI_CONF=$conf2 MC_IMG_BASE=$tmp/store2 MC_STATE_BASE=$tmp/empty $MC menu" /dev/null >"$tmp/tui7" 2>&1
     rc=$?
@@ -198,7 +199,7 @@ JSON
     # 13. a stale name saved before validation (spaces) must not block Create
     printf 'image=alpine-3.19\nname=hello world\nram=64M\ncpu=50\nnet=host\ndetach=1\n' >"$conf2"
     ( sleep 1; printf '2'; sleep 0.8; printf '\033'; sleep 0.5; printf 'q' ) \
-        | timeout 30 script -qec "MC_UI_CONF=$conf2 MC_STATE_BASE=$tmp/empty $MC menu" /dev/null >"$tmp/tui8" 2>&1
+        | timeout 30 script -qec "MC_UI_CONF=$conf2 MC_IMG_BASE=$tmp/store2 MC_STATE_BASE=$tmp/empty $MC menu" /dev/null >"$tmp/tui8" 2>&1
     rc=$?
     if [ $rc -eq 0 ] && grep -aq "name       app" "$tmp/tui8"; then
         ok "menu (pty): a saved name with a space falls back to app (Create still works)"
@@ -212,13 +213,93 @@ JSON
       printf 'bad name\r'; sleep 0.8
       printf '\033[B\033[B\033[B\033[B\033[B\033[B\033[B'; sleep 0.4; printf '\r'; sleep 0.8
       printf '\r'; sleep 0.6; printf '\033'; sleep 0.5; printf 'q' ) \
-        | timeout 30 script -qec "MC_UI_CONF=$conf2 MC_STATE_BASE=$tmp/empty $MC menu" /dev/null >"$tmp/tui9" 2>&1
+        | timeout 30 script -qec "MC_UI_CONF=$conf2 MC_IMG_BASE=$tmp/store2 MC_STATE_BASE=$tmp/empty $MC menu" /dev/null >"$tmp/tui9" 2>&1
     rc=$?
     if [ $rc -eq 0 ] && grep -aq "is not usable" "$tmp/tui9" \
         && grep -aq "name       (none)" "$tmp/tui9"; then
         ok "menu (pty): Settings rejects a name with a space, form reopens on the name"
     else
         bad "menu pty settings name" "rc=$rc"
+    fi
+    # 15. ports is a picker of free host ports; no typing
+    ( sleep 1; printf '2'; sleep 0.8
+      printf '\033[B\033[B\033[B\033[B\033[B'; sleep 0.5; printf '\r'; sleep 0.8
+      printf '\033'; sleep 0.5; printf '\033'; sleep 0.5; printf 'q' ) \
+        | timeout 30 script -qec "MC_UI_CONF=$conf2 MC_IMG_BASE=$tmp/store2 MC_STATE_BASE=$tmp/empty $MC menu" /dev/null >"$tmp/tui10" 2>&1
+    rc=$?
+    if [ $rc -eq 0 ] && grep -aq "Publish a port" "$tmp/tui10" \
+        && grep -aqF "(none)  no published port" "$tmp/tui10"; then
+        ok "menu (pty): ports opens a picker of free host ports (no typing)"
+    else
+        bad "menu pty ports picker" "rc=$rc"
+    fi
+
+    # 16. volume opens a browser of real host directories
+    ( sleep 1; printf '2'; sleep 0.8
+      printf '\033[B\033[B\033[B\033[B\033[B\033[B'; sleep 0.5; printf '\r'; sleep 0.8
+      printf '\033'; sleep 0.5; printf '\033'; sleep 0.5; printf 'q' ) \
+        | timeout 30 script -qec "MC_UI_CONF=$conf2 MC_IMG_BASE=$tmp/store2 MC_STATE_BASE=$tmp/empty $MC menu" /dev/null >"$tmp/tui11" 2>&1
+    rc=$?
+    if [ $rc -eq 0 ] && grep -aq "Pick a host directory" "$tmp/tui11" \
+        && grep -aqF "(none)  no extra directory" "$tmp/tui11" && grep -aq "bin/" "$tmp/tui11"; then
+        ok "menu (pty): volume opens a picker of real directories"
+    else
+        bad "menu pty volume picker" "rc=$rc"
+    fi
+
+    # 17. command offers presets, with typing only behind an explicit row
+    ( sleep 1; printf '2'; sleep 0.8
+      printf '\033[B\033[B\033[B\033[B\033[B\033[B\033[B'; sleep 0.5; printf '\r'; sleep 0.8
+      printf '\033'; sleep 0.5; printf '\033'; sleep 0.5; printf 'q' ) \
+        | timeout 30 script -qec "MC_UI_CONF=$conf2 MC_IMG_BASE=$tmp/store2 MC_STATE_BASE=$tmp/empty $MC menu" /dev/null >"$tmp/tui12" 2>&1
+    rc=$?
+    if [ $rc -eq 0 ] && grep -aq "Command" "$tmp/tui12" \
+        && grep -aqF "/bin/sh -i   interactive shell" "$tmp/tui12" \
+        && grep -aqF "Type a custom command" "$tmp/tui12"; then
+        ok "menu (pty): command is a preset list (typing is an explicit row)"
+    else
+        bad "menu pty command picker" "rc=$rc"
+    fi
+
+    # 18. Esc in a text prompt cancels; it is not stored as text (^[)
+    printf 'image=alpine-3.19\nname=app\nram=64M\ncpu=50\nnet=host\ndetach=1\n' >"$conf2"
+    ( sleep 1; printf '5'; sleep 0.8; printf '\033[B'; sleep 0.3; printf '\r'; sleep 0.5
+      printf 'zz'; sleep 0.3; printf '\033'; sleep 0.6
+      printf '\033'; sleep 0.5; printf 'q' ) \
+        | timeout 30 script -qec "MC_UI_CONF=$conf2 MC_IMG_BASE=$tmp/store2 MC_STATE_BASE=$tmp/empty $MC menu" /dev/null >"$tmp/tui13" 2>&1
+    rc=$?
+    if [ $rc -eq 0 ] && grep -aq "(cancelled)" "$tmp/tui13" \
+        && grep -aq "name       app" "$tmp/tui13"; then
+        ok "menu (pty): Esc cancels a text prompt instead of storing ^["
+    else
+        bad "menu pty esc cancel" "rc=$rc"
+    fi
+    # 19. a ref that was pulled before is mapped to its store name
+    mkdir -p "$tmp/store2/images/busybox-latest"
+    : >"$tmp/store2/images/busybox-latest/meta"
+    printf 'image=busybox:latest\nname=app\nram=64M\ncpu=50\nnet=host\ndetach=1\n' >"$conf2"
+    ( sleep 1; printf '2'; sleep 0.8; printf '\r'; sleep 0.8; printf '\033'; sleep 0.5
+      printf '\033'; sleep 0.5; printf 'q' ) \
+        | timeout 30 script -qec "MC_UI_CONF=$conf2 MC_IMG_BASE=$tmp/store2 MC_STATE_BASE=$tmp/empty $MC menu" /dev/null >"$tmp/tui14" 2>&1
+    rc=$?
+    if [ $rc -eq 0 ] && grep -aq "busybox-latest" "$tmp/tui14" \
+        && ! grep -aq "not in the store" "$tmp/tui14"; then
+        ok "menu (pty): a pulled ref maps to its store name in the picker"
+    else
+        bad "menu pty ref mapping" "rc=$rc"
+    fi
+    # 20. volume: open /bin, use it, and the form stores HOST:CONTAINER
+    ( sleep 1; printf '2'; sleep 0.8
+      printf '\033[B\033[B\033[B\033[B\033[B\033[B'; sleep 0.5; printf '\r'; sleep 0.8
+      printf '\033[B'; sleep 0.4; printf '\r'; sleep 0.8     # open bin/
+      printf '\033[B'; sleep 0.4; printf '\r'; sleep 0.8     # [ Use /bin ]
+      printf '\033'; sleep 0.5; printf 'q' ) \
+        | timeout 30 script -qec "MC_UI_CONF=$conf2 MC_IMG_BASE=$tmp/store2 MC_STATE_BASE=$tmp/empty $MC menu" /dev/null >"$tmp/tui15" 2>&1
+    rc=$?
+    if [ $rc -eq 0 ] && grep -aq "volume     /bin:/bin" "$tmp/tui15"; then
+        ok "menu (pty): volume picker stores HOST:CONTAINER for -v"
+    else
+        bad "menu pty volume value" "rc=$rc"
     fi
 else
     note "menu pty (no 'script' command to create a pty)"

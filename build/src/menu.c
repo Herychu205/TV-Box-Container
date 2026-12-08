@@ -19,6 +19,9 @@
 #include "jsmn.h"
 #include <termios.h>
 #include <sys/ioctl.h>
+#include <sys/socket.h>
+#include <netinet/in.h>
+#include <arpa/inet.h>
 
 #define UI_CONF_DEFAULT "/etc/minicontainer/ui.conf"
 #define UI_LINE 256
@@ -351,20 +354,63 @@ static const char *ui_self(void) {
     return exe;
 }
 
-/* Ask for one line of text on the bottom two rows. */
+/* Ask for one line of text on the bottom two rows. Raw mode on purpose: Esc
+ * cancels the edit, and arrow keys do not end up inside the value (in canonical
+ * mode they used to be stored as literal ^[[A, and an Esc became ^[). */
 static int ui_ask(const char *prompt, const char *def, char *out, size_t n) {
     ui_restore();
-    printf("\n  %s%s%s: ", prompt, def && *def ? " [" : "", def && *def ? def : "");
-    if (def && *def) printf("]");
+    printf("\n  %s%s%s%s: ", prompt, def && *def ? " [" : "", def && *def ? def : "",
+           def && *def ? "]" : "");
     fflush(stdout);
     char buf[UI_LINE];
-    if (!fgets(buf, sizeof buf, stdin)) { if (ui_begin() != 0) return -1; return -1; }
-    size_t l = strlen(buf);
-    while (l && (buf[l - 1] == '\n' || buf[l - 1] == '\r')) buf[--l] = 0;
-    if (l == 0 && def) snprintf(out, n, "%s", def);
-    else snprintf(out, n, "%s", buf);
+    size_t l = 0;
+    buf[0] = 0;
+    struct termios old, raw;
+    int raw_ok = tcgetattr(STDIN_FILENO, &old) == 0;
+    if (raw_ok) {
+        raw = old;
+        raw.c_lflag &= (tcflag_t)~(ICANON | ECHO);
+        raw.c_iflag &= (tcflag_t)~(IXON | ICRNL);
+        raw.c_cc[VMIN] = 1;
+        raw.c_cc[VTIME] = 0;
+        tcsetattr(STDIN_FILENO, TCSAFLUSH, &raw);
+    }
+    int rc = -1;
+    for (;;) {
+        unsigned char c;
+        if (read(STDIN_FILENO, &c, 1) != 1) break;
+        if (c == '\r' || c == '\n') { rc = 0; break; }
+        if (c == 27 || c == 3) {                  /* Esc / Ctrl-C: cancel */
+            printf(" (cancelled)\n");
+            fflush(stdout);
+            break;
+        }
+        if (c == 127 || c == 8) {                 /* backspace */
+            if (l > 0) { l--; buf[l] = 0; printf("\b \b"); fflush(stdout); }
+            continue;
+        }
+        if (c == 21) {                            /* Ctrl-U: clear the line */
+            while (l > 0) { l--; printf("\b \b"); }
+            buf[0] = 0;
+            fflush(stdout);
+            continue;
+        }
+        if (c == 4) { if (l == 0) break; continue; }   /* Ctrl-D on empty: cancel */
+        if (c < 32) continue;                     /* other control bytes are ignored */
+        if (l + 1 < sizeof buf && l + 1 < n) {
+            buf[l++] = (char)c;
+            buf[l] = 0;
+            putchar(c);
+            fflush(stdout);
+        }
+    }
+    if (raw_ok) tcsetattr(STDIN_FILENO, TCSAFLUSH, &old);   /* drops any ESC tail */
+    if (rc == 0) {
+        if (l == 0 && def) snprintf(out, n, "%s", def);
+        else snprintf(out, n, "%s", buf);
+    }
     if (ui_begin() != 0) return -1;
-    return 0;
+    return rc;
 }
 
 /* ------------------------------------------------------------- settings */
@@ -399,6 +445,28 @@ static void ui_cfg_defaults(struct ui_cfg *c) {
     c->detach = 1;
 }
 
+/* A publish spec the runtime can actually use: HOST:CONTAINER, both numeric.
+ * The container side must be >= 1024 - mapped root has no CAP_NET_BIND_SERVICE,
+ * so an app cannot listen on a low port inside the container. */
+static int ui_ports_ok(const char *v) {
+    if (!v || !*v) return 1;
+    int h = 0, c = 0, used = 0;
+    if (sscanf(v, "%d:%d%n", &h, &c, &used) != 2 || v[used] != 0) return 0;
+    return h >= 1 && h <= 65535 && c >= 1024 && c <= 65535;
+}
+
+/* -v wants HOST:CONTAINER, and the host side has to be a real directory. */
+static int ui_volume_ok(const char *v) {
+    if (!v || !*v) return 1;
+    char host[PATH_MAX];
+    snprintf(host, sizeof host, "%s", v);
+    char *colon = strchr(host, ':');
+    if (!colon) return 0;
+    *colon = 0;
+    struct stat st;
+    return host[0] == '/' && stat(host, &st) == 0 && S_ISDIR(st.st_mode);
+}
+
 static void ui_cfg_load(struct ui_cfg *c) {
     ui_cfg_defaults(c);
     FILE *f = fopen(ui_conf_path(), "r");
@@ -424,6 +492,11 @@ static void ui_cfg_load(struct ui_cfg *c) {
     /* A name saved before names were validated (or edited by hand) must not
      * block Create: fall back to the default instead of failing every run. */
     if (!ui_name_ok(c->name)) snprintf(c->name, sizeof c->name, "app");
+    /* Same for the fields that are pickers now: drop values the runtime would
+     * refuse, and keep the network/publish pair consistent. */
+    if (!ui_ports_ok(c->ports)) c->ports[0] = 0;
+    if (c->ports[0]) snprintf(c->net, sizeof c->net, "bridge");
+    if (!ui_volume_ok(c->volume)) c->volume[0] = 0;
 }
 
 /* mkdir -p for the config directory (no external command needed). */
@@ -487,7 +560,17 @@ static void ui_field_change(struct uifield *f, int dir) {
 /* Render fields + one action row. 0 = action chosen, -1 = back. */
 
 static int ui_pick_image(char *value, size_t vlen);   /* defined after the inventory */
+static int ui_pick_port(char *value, size_t vlen);
+static int ui_pick_dir(char *value, size_t vlen);
+static int ui_pick_command(char *value, size_t vlen);
 static void ui_act_images(struct ui_cfg *c);
+
+/* Publishing needs --net=bridge. Keep the two rows consistent while editing:
+ * choosing a port switches the network, and switching away clears the port. */
+static void ui_form_set(struct uifield *f, int nf, const char *label, const char *v) {
+    for (int i = 0; i < nf; i++)
+        if (!strcmp(f[i].label, label)) snprintf(f[i].value, f[i].vlen, "%s", v);
+}
 
 static int ui_form_keys(const char *title, struct uifield *f, int nf, const char *action,
                         const char *hint, const char *status, const char *keys, int start_sel) {
@@ -518,8 +601,16 @@ static int ui_form_keys(const char *title, struct uifield *f, int nf, const char
         if (k == 'q' || k == 0) return -1;
         if (k == 'U') sel = (sel + nf) % (nf + 1);
         else if (k == 'D') sel = (sel + 1) % (nf + 1);
-        else if (k == 'L' && sel < nf) ui_field_change(&f[sel], -1);
-        else if (k == 'R' && sel < nf) ui_field_change(&f[sel], 1);
+        else if (k == 'L' && sel < nf) {
+            ui_field_change(&f[sel], -1);
+            if (!strcmp(f[sel].label, "network") && strcmp(f[sel].value, "bridge"))
+                ui_form_set(f, nf, "ports", "");      /* -p needs bridge */
+        }
+        else if (k == 'R' && sel < nf) {
+            ui_field_change(&f[sel], 1);
+            if (!strcmp(f[sel].label, "network") && strcmp(f[sel].value, "bridge"))
+                ui_form_set(f, nf, "ports", "");
+        }
         else if (k == '\r') {
             if (sel == nf) return 0;
             if (f[sel].kind == 4) return 0;   /* read-only form: the only action is Actions */
@@ -529,6 +620,13 @@ static int ui_form_keys(const char *title, struct uifield *f, int nf, const char
                     snprintf(f[sel].value, f[sel].vlen, "%s", v);
             } else if (f[sel].kind == 5) {
                 ui_pick_image(f[sel].value, f[sel].vlen);
+            } else if (f[sel].kind == 6) {
+                if (ui_pick_port(f[sel].value, f[sel].vlen) == 0 && f[sel].value[0])
+                    ui_form_set(f, nf, "network", "bridge");
+            } else if (f[sel].kind == 7) {
+                ui_pick_dir(f[sel].value, f[sel].vlen);
+            } else if (f[sel].kind == 8) {
+                ui_pick_command(f[sel].value, f[sel].vlen);
             } else {
                 ui_field_change(&f[sel], 1);
             }
@@ -669,6 +767,49 @@ static int ui_list_images(char names[][64], char archs[][16], int max) {
 
 /* Pick an image from the store with up/down/enter - no typing a ref by hand.
  * The last row opens Images for pull/build, then comes back to this list. */
+/* Is this name a stored image? Fills arch from its meta when it has one.
+ * A Docker ref is flattened the way `run` looks it up (':' and '/' -> '-'), so
+ * a ref that run would resolve also passes this check. */
+static int ui_image_arch(const char *name, char *arch, size_t an) {
+    char dir[PATH_MAX], alt[64] = "";
+    const char *cands[2];
+    arch[0] = 0;
+    /* valid_name() allows ':', so try the literal name first and the flattened
+     * spelling second; run accepts either. */
+    size_t o = 0;
+    for (const char *p = name; *p && o + 1 < sizeof alt; p++)
+        alt[o++] = (*p == ':' || *p == '/') ? '-' : *p;
+    alt[o] = 0;
+    cands[0] = name;
+    cands[1] = strcmp(alt, name) ? alt : NULL;
+    for (int i = 0; i < 2 && cands[i]; i++) {
+        if (!valid_name(cands[i])) continue;
+        if (fmt_path(dir, sizeof dir, "%s/images/%s", img_base(), cands[i]) < 0) continue;
+        if (access(dir, F_OK) != 0) continue;
+        char f[PATH_MAX], meta[1024] = "";
+        if (fmt_path(f, sizeof f, "%s/meta", dir) == 0 && read_small(f, meta, sizeof meta) >= 0) {
+            char *a = strstr(meta, "arch=");
+            if (a) { char tmp[16] = ""; sscanf(a + 5, "%15s", tmp); snprintf(arch, an, "%s", tmp); }
+        }
+        return 1;
+    }
+    return 0;
+}
+
+/* The store flattens a Docker ref the same way the runtime does when it looks
+ * one up: "docker.io/library/busybox:latest" -> "busybox-latest". */
+static void ui_store_name(const char *ref, char *out, size_t n) {
+    const char *p = strrchr(ref, '/');
+    p = p ? p + 1 : ref;
+    size_t o = 0;
+    for (; *p && o + 1 < n; p++) {
+        char c = *p;
+        if (c == ':' || c == '/' || c == '@') c = '-';
+        out[o++] = c;
+    }
+    out[o] = 0;
+}
+
 static int ui_pick_image(char *value, size_t vlen) {
     for (;;) {
         char names[UI_ITEMS][64], archs[UI_ITEMS][16];
@@ -678,8 +819,15 @@ static int ui_pick_image(char *value, size_t vlen) {
         static const char *helps[UI_ITEMS + 2];
         static const char *vals[UI_ITEMS + 2];
         int n = 0, cur = -1, more;
+        char alt[64] = "";
         int in_store = 0;
         for (int i = 0; i < nimg; i++) if (!strcmp(names[i], value)) in_store = 1;
+        /* A ref that was pulled earlier is stored under its flattened name; use
+         * that row instead of showing a misleading "(not in the store)". */
+        if (value[0] && !in_store) {
+            ui_store_name(value, alt, sizeof alt);
+            for (int i = 0; i < nimg; i++) if (!strcmp(names[i], alt)) { in_store = 1; break; }
+        }
         if (value[0] && !in_store) {
             snprintf(row[n], UI_LINE, "%s   (not in the store)", value);
             rows[n] = row[n];
@@ -688,11 +836,14 @@ static int ui_pick_image(char *value, size_t vlen) {
             cur = n++;
         }
         for (int i = 0; i < nimg && n < UI_ITEMS; i++) {
-            snprintf(row[n], UI_LINE, "%-28s %s", names[i], archs[i][0] ? archs[i] : "-");
+            int here = !archs[i][0] || !strcmp(archs[i], MC_ARCH);
+            snprintf(row[n], UI_LINE, "%-28s %s%s", names[i], archs[i][0] ? archs[i] : "-",
+                     here ? "" : "  (not this machine)");
             rows[n] = row[n];
-            helps[n] = "in the store - used as-is";
+            helps[n] = here ? "in the store - used as-is"
+                            : "in the store for another arch; Create will refuse it, Ship can pack it";
             vals[n] = names[i];
-            if (!strcmp(names[i], value)) cur = n;
+            if (!strcmp(names[i], value) || (alt[0] && !strcmp(names[i], alt))) cur = n;
             n++;
         }
         more = n;
@@ -713,6 +864,196 @@ static int ui_pick_image(char *value, size_t vlen) {
         snprintf(value, vlen, "%s", vals[sel]);
         return 0;
     }
+}
+
+/* Can this host port be published right now? bind() to 0.0.0.0 is the same
+ * check the kernel does for a real listener; a failure means the port is taken. */
+static int ui_port_free(int port) {
+    int fd = socket(AF_INET, SOCK_STREAM, 0);
+    if (fd < 0) return 1;                     /* cannot tell: do not hide it */
+    struct sockaddr_in sa;
+    memset(&sa, 0, sizeof sa);
+    sa.sin_family = AF_INET;
+    sa.sin_addr.s_addr = htonl(INADDR_ANY);
+    sa.sin_port = htons((unsigned short)port);
+    int free_now = bind(fd, (struct sockaddr *)&sa, sizeof sa) == 0;
+    close(fd);
+    return free_now;
+}
+
+/* Publish a port by choosing it. Only free host ports are listed, and every row
+ * keeps host == container: a container port below 1024 cannot be bound by the
+ * app inside, so those mappings are not offered at all. */
+static int ui_pick_port(char *value, size_t vlen) {
+    static const int ports[] = { 8080, 8000, 3000, 5000, 9000, 1883, 5432, 6379, 2222 };
+    static const char *const what[] = {
+        "web / app", "python http.server", "node / app", "flask / app",
+        "app / portainer", "mqtt", "postgres", "redis", "ssh (if it listens on 2222)",
+    };
+    static char row[UI_ITEMS][UI_LINE];
+    static const char *rows[UI_ITEMS];
+    static const char *helps[UI_ITEMS];
+    static char vals[UI_ITEMS][32];
+    int n = 0;
+    snprintf(row[n], UI_LINE, "(none)  no published port");
+    rows[n] = row[n];
+    helps[n] = "reachable from inside the container only";
+    vals[n][0] = 0;
+    n++;
+    for (int i = 0; i < (int)(sizeof ports / sizeof ports[0]) && n < UI_ITEMS; i++) {
+        if (!ui_port_free(ports[i])) continue;
+        snprintf(row[n], UI_LINE, "host %d -> container %d   %s", ports[i], ports[i], what[i]);
+        rows[n] = row[n];
+        helps[n] = "free on this machine now; choosing it switches network to bridge";
+        snprintf(vals[n], sizeof vals[n], "%d:%d", ports[i], ports[i]);
+        n++;
+    }
+    char status[64];
+    ui_status(status, sizeof status);
+    int sel = 0;
+    for (int i = 0; i < n; i++) if (!strcmp(vals[i], value)) sel = i;
+    int r = ui_menu("Publish a port", rows, helps, n, &sel,
+                    "up/down - move    enter - use    esc - keep the current value", status);
+    if (r < 0) return -1;
+    snprintf(value, vlen, "%s", vals[r]);
+    return 0;
+}
+
+/* Pick a host directory that exists (only real ones are listed), then bind it
+ * inside at the same path: the form stores HOST:CONTAINER for `-v`. */
+static int ui_pick_dir(char *value, size_t vlen) {
+    char cur[PATH_MAX] = "/";
+    if (value[0]) {
+        char tmp[PATH_MAX];
+        snprintf(tmp, sizeof tmp, "%s", value);
+        char *colon = strchr(tmp, ':');
+        if (colon) *colon = 0;
+        struct stat st;
+        if (tmp[0] == '/' && stat(tmp, &st) == 0 && S_ISDIR(st.st_mode))
+            snprintf(cur, sizeof cur, "%s", tmp);
+    }
+    for (;;) {
+        static char row[UI_ITEMS + 4][UI_LINE];
+        static const char *rows[UI_ITEMS + 4];
+        static const char *helps[UI_ITEMS + 4];
+        static char paths[UI_ITEMS + 4][PATH_MAX];
+        int act[UI_ITEMS + 4];                 /* 0 none, 1 use, 2 up, 3 open */
+        int n = 0;
+        snprintf(row[n], UI_LINE, "(none)  no extra directory");
+        rows[n] = row[n];
+        helps[n] = "the container keeps its own filesystem";
+        paths[n][0] = 0;
+        act[n] = 0;
+        n++;
+        if (strcmp(cur, "/") != 0) {          /* never bind the host root over / */
+            snprintf(row[n], UI_LINE, "[ Use %s ]", cur);
+            rows[n] = row[n];
+            helps[n] = "bind-mount it inside at the same path";
+            snprintf(paths[n], PATH_MAX, "%s", cur);
+            act[n] = 1;
+            n++;
+            snprintf(row[n], UI_LINE, "..  (up one level)");
+            rows[n] = row[n];
+            helps[n] = "go to the parent directory";
+            paths[n][0] = 0;
+            act[n] = 2;
+            n++;
+        }
+        /* readdir order is arbitrary; sort so the rows never jump. */
+        char names[UI_ITEMS][256];
+        int nd = 0;
+        DIR *d = opendir(cur);
+        int readable = d != NULL;
+        if (d) {
+            struct dirent *e;
+            while ((e = readdir(d)) && nd < UI_ITEMS - 3) {
+                if (e->d_name[0] == '.') continue;
+                char full[PATH_MAX];
+                struct stat st;
+                if (fmt_path(full, sizeof full, "%s/%s", cur, e->d_name) < 0) continue;
+                if (stat(full, &st) != 0 || !S_ISDIR(st.st_mode)) continue;
+                snprintf(names[nd], sizeof names[nd], "%s", e->d_name);
+                nd++;
+            }
+            closedir(d);
+        }
+        for (int i = 1; i < nd; i++) {
+            char tn[256];
+            snprintf(tn, sizeof tn, "%s", names[i]);
+            int j = i - 1;
+            while (j >= 0 && strcmp(names[j], tn) > 0) {
+                snprintf(names[j + 1], sizeof names[0], "%s", names[j]);
+                j--;
+            }
+            snprintf(names[j + 1], sizeof names[0], "%s", tn);
+        }
+        for (int i = 0; i < nd && n < UI_ITEMS + 3; i++) {
+            snprintf(row[n], UI_LINE, "%s/", names[i]);
+            rows[n] = row[n];
+            helps[n] = "open this directory";
+            snprintf(paths[n], PATH_MAX, "%s/%s", strcmp(cur, "/") ? cur : "", names[i]);
+            act[n] = 3;
+            n++;
+        }
+        if (!readable) {
+            snprintf(row[n], UI_LINE, "(cannot read %s)", cur);
+            rows[n] = row[n];
+            helps[n] = "permission denied - go up and pick another one";
+            paths[n][0] = 0;
+            act[n] = 2;
+            n++;
+        }
+        char status[64];
+        ui_status(status, sizeof status);
+        int sel = 0;
+        int r = ui_menu("Pick a host directory", rows, helps, n, &sel,
+                        "up/down - move    enter - open or use    esc - back", status);
+        if (r < 0) return -1;
+        if (act[r] == 0) { value[0] = 0; return 0; }
+        if (act[r] == 1) { snprintf(value, vlen, "%s:%s", paths[r], paths[r]); return 0; }
+        if (act[r] == 2) {
+            char *slash = strrchr(cur, '/');
+            if (!slash || slash == cur) snprintf(cur, sizeof cur, "/");
+            else *slash = 0;
+            continue;
+        }
+        snprintf(cur, sizeof cur, "%s", paths[r]);
+    }
+}
+
+/* Command presets, so the common cases need no typing. "Custom" is the only
+ * row that opens a text prompt, and Esc cancels it. */
+static int ui_pick_command(char *value, size_t vlen) {
+    static const char *const vals[] = { "", "/bin/sh -i", "/bin/sh", "sleep 3600" };
+    static const char *const rows[] = {
+        "(none)  hold it open, then enter it",
+        "/bin/sh -i   interactive shell",
+        "/bin/sh      shell",
+        "sleep 3600   stay up, nothing to do",
+        "Type a custom command...",
+    };
+    static const char *const helps[] = {
+        "the runtime keeps the container alive with a sleep loop",
+        "a prompt inside; exit returns to this menu",
+        "a shell that reads the terminal",
+        "a quiet container you can exec into later",
+        "opens the text prompt; esc cancels",
+    };
+    char status[64];
+    ui_status(status, sizeof status);
+    int sel = 0;
+    for (int i = 0; i < 4; i++) if (!strcmp(value, vals[i])) sel = i;
+    int r = ui_menu("Command", rows, helps, 5, &sel,
+                    "up/down - move    enter - choose    esc - back", status);
+    if (r < 0) return -1;
+    if (r == 4) {
+        char v[UI_LINE];
+        if (ui_ask("command", value, v, sizeof v) < 0) return -1;
+        snprintf(value, vlen, "%s", v);
+        return 0;
+    }
+    snprintf(value, vlen, "%s", vals[r]);
+    return 0;
 }
 
 static void ui_run_simple(const char *a1, const char *a2, const char *a3, const char *a4, const char *a5) {
@@ -1030,6 +1371,45 @@ static int ui_name_ok(const char *s) {
     return 1;
 }
 
+/* Shared by Create, Settings and Quick Run: only values the runtime can use.
+ * Returns 1 when fine; otherwise msg says why and *sel is the row to focus
+ * (image 0, name 1, network 4, ports 5, volume 6 in both forms). */
+static int ui_cfg_check(const struct ui_cfg *c, char *msg, size_t mn, int *sel) {
+    char arch[16];
+    if (!ui_image_arch(c->image, arch, sizeof arch)) {
+        snprintf(msg, mn, "image '%s' is not in the store - pull it from Images first", c->image);
+        *sel = 0;
+        return 0;
+    }
+    if (arch[0] && strcmp(arch, MC_ARCH)) {
+        snprintf(msg, mn, "image '%s' is for %s; this machine is %s", c->image, arch, MC_ARCH);
+        *sel = 0;
+        return 0;
+    }
+    if (!ui_name_ok(c->name)) {
+        snprintf(msg, mn, "name '%s' is not usable - use letters, digits, '.', '_' or '-' (no spaces)",
+                 c->name);
+        *sel = 1;
+        return 0;
+    }
+    if (c->ports[0] && strcmp(c->net, "bridge")) {
+        snprintf(msg, mn, "ports need network=bridge (got %s) - pick a port again", c->net);
+        *sel = 5;
+        return 0;
+    }
+    if (!ui_ports_ok(c->ports)) {
+        snprintf(msg, mn, "ports '%s' is not HOST:CONTAINER with a container port 1024-65535", c->ports);
+        *sel = 5;
+        return 0;
+    }
+    if (!ui_volume_ok(c->volume)) {
+        snprintf(msg, mn, "volume '%s' needs an existing host directory (HOST:CONTAINER)", c->volume);
+        *sel = 6;
+        return 0;
+    }
+    return 1;
+}
+
 /* Create a container: one form, then `run` with exactly those values. */
 static void ui_act_create(struct ui_cfg *c) {
     struct ui_cfg f = *c;
@@ -1044,9 +1424,9 @@ static void ui_act_create(struct ui_cfg *c) {
         { "ram", f.ram, sizeof f.ram, 1, rams, 8, 0, 0, 0 },
         { "cpu %", cpu, sizeof cpu, 2, NULL, 0, 1, 100, 5 },
         { "network", f.net, sizeof f.net, 1, nets, 3, 0, 0, 0 },
-        { "ports", f.ports, sizeof f.ports, 0, NULL, 0, 0, 0, 0 },
-        { "volume", f.volume, sizeof f.volume, 0, NULL, 0, 0, 0, 0 },
-        { "command", cmd, sizeof cmd, 0, NULL, 0, 0, 0, 0 },
+        { "ports", f.ports, sizeof f.ports, 6, NULL, 0, 0, 0, 0 },
+        { "volume", f.volume, sizeof f.volume, 7, NULL, 0, 0, 0, 0 },
+        { "command", cmd, sizeof cmd, 8, NULL, 0, 0, 0, 0 },
         { "detach", detach, sizeof detach, 3, NULL, 0, 0, 0, 0 },
     };
     char status[64];
@@ -1062,15 +1442,16 @@ static void ui_act_create(struct ui_cfg *c) {
         if (ui_form("Create a container", fields, 9, "Create",
                     "", status, start_sel) < 0)
             return;
-        if (ui_name_ok(f.name)) break;
+        char msg[UI_LINE];
+        int sel = 0;
+        if (ui_cfg_check(&f, msg, sizeof msg, &sel)) break;
         ui_restore();
-        printf("\n  name '%s' is not usable - use letters, digits, '.', '_' or '-' (no spaces)\n",
-               f.name);
+        printf("\n  %s\n", msg);
         fflush(stdout);
         if (ui_begin() != 0) return;
         ui_pause();
-        f.name[0] = 0;                 /* land on the name row, empty, ready to type */
-        start_sel = 1;
+        if (sel == 1) f.name[0] = 0;   /* land on the name row, empty, ready to type */
+        start_sel = sel;
     }
     char *a[32];
     int n = 0;
@@ -1089,7 +1470,7 @@ static void ui_act_create(struct ui_cfg *c) {
     a[n++] = (char *)"--cpu";   a[n++] = cpu;
     a[n++] = (char *)"--net";   a[n++] = f.net;
     if (f.ports[0]) { a[n++] = (char *)"--publish"; a[n++] = f.ports; }
-    if (f.volume[0]) { a[n++] = (char *)"--mount"; a[n++] = f.volume; }
+    if (f.volume[0]) { a[n++] = (char *)"-v"; a[n++] = f.volume; }
     if (cmd[0]) {
         /* the CLI wants argv, not a shell line: split with quote handling */
         static char cbuf[UI_LINE];
@@ -1168,10 +1549,11 @@ static void ui_act_create(struct ui_cfg *c) {
 
 /* Run the saved settings, showing exactly what will be used first. */
 static void ui_act_run_saved(struct ui_cfg *c) {
-    if (!ui_name_ok(c->name)) {
+    char msg[UI_LINE];
+    int sel = 0;
+    if (!ui_cfg_check(c, msg, sizeof msg, &sel)) {
         ui_restore();
-        printf("\n  Settings name '%s' is not usable - use letters, digits, '.', '_' or '-' (no spaces)\n",
-               c->name);
+        printf("\n  Settings: %s\n", msg);
         fflush(stdout);
         if (ui_begin() == 0) ui_pause();
         return;
@@ -1187,7 +1569,7 @@ static void ui_act_run_saved(struct ui_cfg *c) {
     a[n++] = (char *)"--cpu";   a[n++] = c->cpu;
     a[n++] = (char *)"--net";   a[n++] = c->net;
     if (c->ports[0]) { a[n++] = (char *)"--publish"; a[n++] = c->ports; }
-    if (c->volume[0]) { a[n++] = (char *)"--mount"; a[n++] = c->volume; }
+    if (c->volume[0]) { a[n++] = (char *)"-v"; a[n++] = c->volume; }
     a[n] = NULL;
     ui_run(a);
 }
@@ -1203,8 +1585,8 @@ static void ui_act_settings(struct ui_cfg *c) {
         { "ram", c->ram, sizeof c->ram, 1, rams, 8, 0, 0, 0 },
         { "cpu %", c->cpu, sizeof c->cpu, 2, NULL, 0, 1, 100, 5 },
         { "network", c->net, sizeof c->net, 1, nets, 3, 0, 0, 0 },
-        { "ports", c->ports, sizeof c->ports, 0, NULL, 0, 0, 0, 0 },
-        { "volume", c->volume, sizeof c->volume, 0, NULL, 0, 0, 0, 0 },
+        { "ports", c->ports, sizeof c->ports, 6, NULL, 0, 0, 0, 0 },
+        { "volume", c->volume, sizeof c->volume, 7, NULL, 0, 0, 0, 0 },
         { "detach", detach, sizeof detach, 3, NULL, 0, 0, 0, 0 },
     };
     char status[64];
@@ -1217,15 +1599,16 @@ static void ui_act_settings(struct ui_cfg *c) {
         if (ui_form("Settings  (defaults for Run / Create)", fields, 8, "Save",
                     hint, status, start_sel) < 0)
             return;
-        if (ui_name_ok(c->name)) break;
+        char msg[UI_LINE];
+        int sel = 0;
+        if (ui_cfg_check(c, msg, sizeof msg, &sel)) break;
         ui_restore();
-        printf("\n  name '%s' is not usable - use letters, digits, '.', '_' or '-' (no spaces)\n",
-               c->name);
+        printf("\n  %s\n", msg);
         fflush(stdout);
         if (ui_begin() != 0) return;
         ui_pause();
-        c->name[0] = 0;
-        start_sel = 1;
+        if (sel == 1) c->name[0] = 0;
+        start_sel = sel;
     }
     c->detach = atoi(detach) != 0;
     if (ui_cfg_save(c) != 0) fprintf(stderr, "  cannot write %s: %s\n", ui_conf_path(), strerror(errno));

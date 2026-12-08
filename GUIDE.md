@@ -389,6 +389,12 @@ sudo minicontainer shell web1 /bin/sh -c 'ls /'   # một lệnh, không mở sh
 - Container đã dừng → báo `is not running - start it first`; image không có `/bin/sh` → báo rõ.
 - Menu → **2 Create**: để trống `command` thì container được giữ mở và bạn **vào luôn bên trong**;
   nếu tên đã tồn tại, runtime đặt `app-1`/`app-2` và menu vào đúng tên đó (in ra trước khi vào).
+- Form Create không bắt gõ tay các giá trị có thể chọn: `image`, `ports`, `volume`, `command` mở
+  picker (`up/down` + `Enter`). `ports` chỉ liệt kê host port **đang trống** (bind thử) và chọn xong
+  tự đổi `network` sang `bridge` (publish cần bridge; đổi network ra khỏi bridge thì ports bị xoá).
+  Container port < 1024 không được đưa ra vì app trong container không bind được. `volume` là browser
+  thư mục thật (chỉ thư mục tồn tại), lưu `HOST:CONTAINER` và menu chạy `-v`. `command` có preset,
+  dòng cuối mới mở nhập tay. `Esc` trong ô nhập là **huỷ** (không lưu `^[`).
 - Menu: Containers → container RUNNING → **Enter it (interactive shell)**. Menu trao terminal cho
   container; `exit`/Ctrl-D là về prompt của bạn, container vẫn chạy, gõ `minicontainer` để mở lại menu.
   Create xong cũng hỏi "Enter it now" (cùng cơ chế).
