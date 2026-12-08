@@ -321,8 +321,14 @@ int do_shell(const char *id, char **cmd) {
     snprintf(shp, sizeof shp, "%s/bin/sh", rootp);
     int have_sh = access(shp, X_OK) == 0;
 
+    /* Prompt shows the container and the machine you are on, e.g.
+     * "(app) tvbox:/ #". The host name is read before do_exec() changes the
+     * UTS namespace, so it stays the machine the container runs on. */
+    char host[BUF_SIZE_SMALL] = "";
+    if (gethostname(host, sizeof host) != 0) host[0] = 0;
+    host[sizeof host - 1] = 0;
     char ps1[BUF_SIZE_MEDIUM];
-    snprintf(ps1, sizeof ps1, "mc(%s) \\w # ", id);
+    snprintf(ps1, sizeof ps1, "(%s) %s:\\w # ", id, host[0] ? host : "container");
     setenv("PS1", ps1, 1);
     setenv("MC_CONTAINER", id, 1);
     setenv("MC_PROMPT", ps1, 1);

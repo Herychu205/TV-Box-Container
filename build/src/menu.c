@@ -855,12 +855,12 @@ static void ui_container_details(const char *id, struct ui_cfg *c) {
     case OP_LOGS: a[m++] = (char *)"logs"; a[m++] = (char *)"--tail=50"; a[m++] = (char *)id; break;
     case OP_STATS: a[m++] = (char *)"stats"; a[m++] = (char *)id; break;
     case OP_INSPECT: a[m++] = (char *)"inspect"; a[m++] = (char *)id; break;
-    case OP_START: a[m++] = (char *)"start"; a[m++] = (char *)id; break;
+    case OP_START: a[m++] = (char *)"start"; a[m++] = (char *)"--no-enter"; a[m++] = (char *)id; break;
     case OP_STOP: a[m++] = (char *)"stop"; a[m++] = (char *)id; break;
     case OP_RESTART: a[m++] = (char *)"restart"; a[m++] = (char *)id; break;
     case OP_SH:
         if (!running) {
-            char *sargv[] = { (char *)ui_self(), (char *)"start", (char *)id, NULL };
+            char *sargv[] = { (char *)ui_self(), (char *)"start", (char *)"--no-enter", (char *)id, NULL };
             if (ui_run_p(sargv, 0) != 0) return;    /* the error is on screen */
         }
         ui_enter_container(id, NULL);
@@ -1101,7 +1101,7 @@ static int ui_container_alive(const char *id) {
 
 /* Start a stopped container and, if it came up, enter it. */
 static void ui_start_and_enter(const char *id) {
-    char *a[] = { (char *)ui_self(), (char *)"start", (char *)id, NULL };
+    char *a[] = { (char *)ui_self(), (char *)"start", (char *)"--no-enter", (char *)id, NULL };
     if (ui_run_p(a, 0) != 0) return;        /* ui_run_p already paused on the error */
     ui_enter_container(id, NULL);
 }

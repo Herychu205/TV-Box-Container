@@ -201,8 +201,25 @@ int main(int argc, char **argv) {
         return do_inspect(argv[2], json);
     }
     if (argc >= 3 && strcmp(argv[1], "start") == 0) {
+        int no_enter = 0, ids = 0;
+        for (int i = 2; i < argc; i++) {
+            if (strcmp(argv[i], "--no-enter") == 0 || strcmp(argv[i], "-n") == 0) { no_enter = 1; continue; }
+            ids++;
+        }
+        if (ids == 0) {
+            fprintf(stderr, "Usage: %s start [--no-enter] <id>...\n", argv[0]);
+            return 1;
+        }
         int rc = 0;
-        for (int i = 2; i < argc; i++) if (do_start(argv[i]) != 0) rc = 1;
+        for (int i = 2; i < argc; i++) {
+            if (strcmp(argv[i], "--no-enter") == 0 || strcmp(argv[i], "-n") == 0) continue;
+            if (do_start(argv[i]) != 0) { rc = 1; continue; }
+            /* On a terminal, "start the container" means "put me inside": the
+             * shell prompt names the container, and exit leaves it running.
+             * Scripts (no TTY) and --no-enter keep the detached behaviour. */
+            if (!no_enter && ids == 1 && isatty(STDIN_FILENO) && isatty(STDOUT_FILENO))
+                return do_shell(argv[i], NULL);
+        }
         return rc;
     }
     if (argc >= 3 && strcmp(argv[1], "restart") == 0) {
