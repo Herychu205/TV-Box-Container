@@ -742,6 +742,40 @@ static void ui_container_details(const char *id, struct ui_cfg *c) {
     (void)c;
 }
 
+
+/* Split a command line the way a shell would, so `sh -c 'echo hi'` works from the
+ * Create form (strtok used to hand the quotes to the program). Returns the count. */
+static int ui_split_words(char *s, char **out, int max) {
+    int n = 0;
+    char *p = s;
+    while (*p && n < max - 1) {
+        while (*p == ' ' || *p == '\t') p++;
+        if (!*p) break;
+        char quote = 0;
+        char *w = p;
+        char *o = p;
+        while (*p) {
+            if (quote) {
+                if (*p == quote) { quote = 0; p++; continue; }
+                if (*p == '\\' && quote == '"' && p[1]) { p++; *o++ = *p++; continue; }
+                *o++ = *p++;
+                continue;
+            }
+            if (*p == '\'' || *p == '"') { quote = *p++; continue; }
+            if (*p == '\\' && p[1]) { p++; *o++ = *p++; continue; }
+            if (*p == ' ' || *p == '\t') break;
+            *o++ = *p++;
+        }
+        if (o == w) { p++; continue; }        /* empty token (e.g. '') */
+        int had_sep = (*p != 0);
+        *o = 0;                               /* o may be p itself: remember first */
+        out[n++] = w;
+        if (had_sep) p++;
+    }
+    out[n] = NULL;
+    return n;
+}
+
 /* Create a container: one form, then `run` with exactly those values. */
 static void ui_act_create(struct ui_cfg *c) {
     struct ui_cfg f = *c;
@@ -785,10 +819,12 @@ static void ui_act_create(struct ui_cfg *c) {
     if (f.ports[0]) { a[n++] = (char *)"--publish"; a[n++] = f.ports; }
     if (f.volume[0]) { a[n++] = (char *)"--mount"; a[n++] = f.volume; }
     if (cmd[0]) {
-        /* split the command on spaces: the CLI wants argv, not a shell line */
+        /* the CLI wants argv, not a shell line: split with quote handling */
         static char cbuf[UI_LINE];
         snprintf(cbuf, sizeof cbuf, "%s", cmd);
-        for (char *t = strtok(cbuf, " \t"); t && n < 30; t = strtok(NULL, " \t")) a[n++] = t;
+        static char *words[16];
+        int nw = ui_split_words(cbuf, words, 16);
+        for (int i = 0; i < nw && n < 30; i++) a[n++] = words[i];
     }
     a[n] = NULL;
     snprintf(f.cpu, sizeof f.cpu, "%s", cpu);
@@ -796,7 +832,25 @@ static void ui_act_create(struct ui_cfg *c) {
     *c = f;
     ui_cfg_save(c);
     ui_run(a);
-    /* Created and running? Offer to go inside, the way `conda create -n x` then
+    /* Give a just-started container a moment to appear, then go inside: with no
+     * command we hold it open, so this is "create and land inside". If it exits
+     * anyway, say so with the last log lines instead of a namespace error. */
+    if (det) {
+        for (int i = 0; i < 12 && !ui_container_alive(f.name); i++) usleep(150 * 1000);
+    }
+    if (det && !ui_container_alive(f.name)) {
+        char cmdline[256];
+        snprintf(cmdline, sizeof cmdline, "%s logs --tail=10 %s 2>&1 | tail -5", ui_self(), f.name);
+        ui_restore();
+        printf("\n  %s exited right after it started - nothing to enter.\n", f.name);
+        printf("  leave the command empty to get a shell, or give a long-running one.\n\n");
+        fflush(stdout);
+        ui_shell(cmdline);
+        if (ui_begin() != 0) return;
+        ui_pause();
+        return;
+    }
+    /* Created and running: offer to go inside, the way `conda create -n x` then
      * `conda activate x` would. Leaving the shell keeps it running. */
     if (det && ui_container_alive(f.name)) {
         char status2[64];
