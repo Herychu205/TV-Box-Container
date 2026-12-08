@@ -24,7 +24,7 @@
 #include <linux/seccomp.h>
 
 #define STACK_SIZE (1024 * 1024)
-#define MC_VERSION "2.3.2"
+#define MC_VERSION "2.3.3"
 
 /* Compile-time target arch/libc — used by `--version`, `check`, `sdk pack` and
  * the rootfs arch guard in run.c. Keep in sync with generate_seccomp.py. */

@@ -192,6 +192,16 @@ ssh root@<IP_BOX> 'cd /root && MC=/usr/local/bin/minicontainer ROOTFS=/opt/rootf
   (cả hai bản release, `test.sh` trên box với binary release: 191/0/1).
 - Soak 24 h vẫn **chưa** đạt (Run 3 dừng ở 1 000 round theo yêu cầu).
 
+## 5a-quater. v2.3.3 (2026-12-08) — ba lỗi menu sửa sau khi tự lái TUI trên box
+
+- `ui_ask(prompt, def, out, n)` bị gọi với `def` **và** `out` cùng một buffer → default bị xoá →
+  `ship --container X -o ` rỗng → `[exit 1]`. Đã copy default sang buffer riêng; `smoke-ui.sh` có case.
+- Quick Run (mục 3) chạy Settings **không có command** → container chết ngay, không vào được. Giờ giữ
+  mở `/bin/sh -c 'while :; do sleep 3600; done'`, lấy tên thật từ stdout của `run` rồi `shell` vào.
+- Update: feed trả lời mà thiếu `tag_name` không còn bị báo là "no answer from GitHub".
+- Đo trên box: `test.sh` **201/0/1/202**; laptop `smoke-ui.sh` **27/0/0**. Binary box build local
+  aarch64 362 376 B (số của buildroot, **không** dùng để kết luận gate 344 064 B của CI).
+
 ## 5b. Trạng thái chạy lại toàn bộ (2026-12-06 19:0x)
 
 - Box giờ chạy binary cuối `8e17eafb…` (337.776 B) ở `/usr/local/bin/minicontainer`; soak **Run 3**

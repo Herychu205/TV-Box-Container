@@ -3,6 +3,33 @@
 All measured numbers refer to the environment recorded in
 [progress/VERIFICATION_LOG.md](progress/VERIFICATION_LOG.md). Hardware-only claims are marked.
 
+## 2.3.3 — 2026-12-08
+
+Ba lỗi của menu, tìm bằng cách tự lái TUI trên box qua pty (không phải suy đoán từ code).
+
+### Fixed
+
+- **Ship (menu) pack ra lệnh `ship ... -o ` rỗng** → không có file, `[exit 1]`. Nguyên nhân:
+  `ui_ask(prompt, def, out, n)` được gọi với `def` và `out` là **cùng một buffer**
+  (`ui_ask(p, buf, buf, n)`), nên dòng ghi default cuối hàm xoá chính nó. Giờ default được copy
+  sang buffer riêng trước khi dùng. `smoke-ui.sh` có case pty cho đúng đường này (27 check).
+- **Quick Run tạo container chết ngay** → Settings không có command nên `run -d` chạy CMD của image
+  (`/bin/sh` đọc `/dev/null`), thoát tức thì, không có gì để vào. Giờ Quick Run giữ container mở
+  `/bin/sh -c 'while :; do sleep 3600; done'`, lấy tên thật runtime in ra rồi **vào luôn** — giống
+  Create với command trống.
+- **Update báo sai nguyên nhân**: feed trả lời nhưng thiếu `tag_name` bị báo là
+  "no answer from GitHub (network, or curl missing)". Giờ tách hai trường hợp: feed im lặng vs feed
+  trả lời mà không có version.
+
+### Measured (box S905W, aarch64, binary build local)
+
+- `smoke-ui.sh` (laptop x86_64): **27 PASS / 0 FAIL / 0 SKIP**.
+- `test.sh` (box): **201 PASS / 0 FAIL / 1 SKIP / 202** (SKIP `P3.8 --emulate`).
+- Ship thật qua menu: `ship --container app -o /root/app.tar.gz` → `[exit 0]`, file 3 850 467 B,
+  sha256 `7a3abc9a…` in trên màn hình khớp với file trên đĩa.
+- Quick Run qua menu: `$ run -d --name app … /bin/sh -c while :; do sleep 3600; done` →
+  `entering app` → `(app) tvbox:/ # echo QUICK-OK` → `QUICK-OK` → `exit` → vẫn RUNNING.
+
 ## 2.3.2 — 2026-12-07
 
 Tạo container xong là **vào luôn bên trong nó**, và không còn thông báo sai kiểu
