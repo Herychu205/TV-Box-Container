@@ -635,7 +635,7 @@ $MC stop $ME >/dev/null 2>&1; $MC rm $ME >/dev/null 2>&1
 t "P4.4 metrics: --stdout writes no file" sh -c "$MC metrics --stdout | grep -q 'minicontainer_info'"
 t "P0 help/wizard --help" sh -c "$MC help >/tmp/h 2>&1 && head -1 /tmp/h | grep -q '^Usage:' && $MC help run 2>&1 | grep -q '^Examples:' && $MC wizard --help 2>&1 | grep -q 'preset'"
 rm -rf $UP
-echo "=== P4.7b: ship --portable - base image + only the files that changed ==="
+echo "=== P4.7b: ship - one file that runs on more than one CPU ==="
 PT=/tmp/mcport$$; rm -rf $PT; mkdir -p $PT/images/base $PT/state/p1
 cp -a $BR $PT/images/base/rootfs 2>/dev/null
 printf 'name=base\ntag=base\narch=%s\n' "$(uname -m)" > $PT/images/base/meta
@@ -646,15 +646,13 @@ printf '/bin/sleep\0003600\000' > $PT/state/p1/argv
 mkdir -p $PT/p1root/opt/app
 echo portable-marker > $PT/p1root/opt/app/m.txt
 head -c 20000 /dev/urandom > $PT/p1root/opt/app/b.bin
-MC_IMG_BASE=$PT MC_STATE_BASE=$PT/state $MC ship --container p1 --portable -o $PT/p.tar.gz >/dev/null 2>&1
-MC_IMG_BASE=$PT MC_STATE_BASE=$PT/state $MC ship --container p1 -o $PT/f.tar.gz >/dev/null 2>&1
-FULL=$(stat -c %s $PT/f.tar.gz 2>/dev/null || echo 0)
-PORT=$(stat -c %s $PT/p.tar.gz 2>/dev/null || echo 0)
-t "P4.7b portable: the bundle is far smaller than the whole rootfs" test "$PORT" -gt 0 -a "$FULL" -gt 0 -a "$PORT" -lt $((FULL / 4))
-t "P4.7b portable: it names the base image instead of the tree" sh -c "tar xzf $PT/p.tar.gz -O ./manifest.json | grep -q '\"base\": \"base\"'"
-t "P4.7b portable: only the changed files travel" sh -c "tar xzf $PT/p.tar.gz -O ./container/delta.list | grep -q 'opt/app/m.txt'"
-t "P4.7b portable: unpack rebuilds it from the base + the delta" sh -c "MC_IMG_BASE=$PT MC_STATE_BASE=$PT/state $MC ship --unpack $PT/p.tar.gz >/dev/null 2>&1 && grep -rqs portable-marker $PT/containers/*/rootfs/opt/app/m.txt"
+MC_IMG_BASE=$PT MC_STATE_BASE=$PT/state $MC ship --container p1 --arch=$(uname -m) -o $PT/p.tar.gz >/dev/null 2>&1
+t "P4.7b ship: the bundle is written" test -s $PT/p.tar.gz
+t "P4.7b ship: the manifest names the CPU it runs on" sh -c "tar xzf $PT/p.tar.gz -O ./manifest.json | grep -q '\"arch\": \"$(uname -m)\"'"
+t "P4.7b ship: the base image is inside, so unpack needs no network" sh -c "tar tzf $PT/p.tar.gz | grep -q 'container-$(uname -m).tar'"
+t "P4.7b ship: unpack rebuilds the container and keeps its files" sh -c "MC_IMG_BASE=$PT MC_STATE_BASE=$PT/state $MC ship --unpack $PT/p.tar.gz >/dev/null 2>&1 && grep -rqs portable-marker $PT/containers/*/rootfs/opt/app/m.txt"
 rm -rf $PT
+
 echo "=== P4.7: ship - one file in, one file out ==="
 SH=$UP/ship; rm -rf $SH; mkdir -p $SH/images
 cp -a $MC_IMG_BASE/images/busybox-local-1 $SH/images/ 2>/dev/null || cp -a $MC_IMG_BASE/images/alpine-3.19 $SH/images/

@@ -38,16 +38,17 @@ Menu nói chuyện như một sản phẩm, không như một terminal: bỏ h�
 
 ### One bundle, any machine, without emulation
 
-- **QEMU/emulation đã bị xoá hẳn** khỏi binary: không `--emulate`, không bind `qemu-*-static`, không
-  dòng `emulated` trong màn chi tiết, `unpack` một rootfs khác kiến trúc thì từ chối và chỉ sang
-  `--portable`. Lý do: máy nhúng không giả lập được, và một rootfs vốn gắn với CPU của nó.
-- Thay vào đó là **`ship --portable`**: bundle = **tên image gốc + `delta.list` + chỉ những file đã
-  thêm/sửa**. Máy đích lấy image gốc cho **CPU của nó** (store có sẵn hoặc `pull` một lần) rồi áp
-  delta → chạy native, không chọn arch.
-- Đo trên box với container có 20 KB file riêng: **42 418 B** (bundle đầy đủ: 3 850 238 B); container
-  không có file riêng: **1 068 B**.
-- Mỗi image ghi `manifest` (path + hash + mode/uid/gid + mtime) ngay lúc pull/build; `delta.c` thêm
-  `mc_manifest_save/load`, bỏ qua filesystem mount trong rootfs và các đường dẫn runtime tự tạo.
+- **Một cách duy nhất, tên là `ship`.** Bundle chứa **một rootfs sẵn sàng cho từng CPU** (base image
+  của CPU đó + đúng những file container đã thêm/sửa), nên máy đích không cần mạng, không cần build
+  lại, không chọn arch: `ship --unpack` tự chọn variant khớp CPU.
+  `minicontainer ship --container ID --arch=aarch64,x86_64 -o FILE.tar.gz`.
+- Mặc định `--arch` = CPU của máy pack; menu Ship hỏi "Which machines should run it?" (This CPU /
+  + x86_64 / + x86_64 + aarch64). Base của CPU khác được tải **một lần, ở máy pack**.
+- `ship --inspect` in `runs on: aarch64, x86_64`; nếu bundle không có variant cho CPU này, lệnh
+  `unpack` nói rõ và chỉ cách pack lại (`--arch=<cpu>`).
+- **QEMU/emulation bị xoá hẳn** khỏi binary (`--emulate`, bind `qemu-*-static`, dòng `emulated`).
+- Đo thật: bundle 2 variant 8 405 077 B tạo trên box aarch64 → `unpack` trên laptop x86_64 chọn đúng
+  variant x86_64, giữ nguyên `opt/app/m.txt` + 20 000 B blob, chạy native.
 
 ### Verified
 

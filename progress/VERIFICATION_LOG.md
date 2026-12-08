@@ -2607,3 +2607,27 @@ Test: `test.sh` thêm **P4.7b** (4 check) → trên box **205 PASS / 0 FAIL / 1 
 `smoke-ui.sh` **28/0/0** (laptop). Ghi chú: container tạo bằng `--image` dùng chung rootfs với image,
 nên chỉ những gì ghi được vào rootfs mới vào delta; project nằm trong bind mount (`-v`) thì không đi
 theo bundle (đúng như thiết kế — đó là thư mục của máy).
+
+## 2026-12-08 — ship: một file, nhiều CPU, chạy native (bỏ hẳn emulation)
+
+Quyết định của người dùng: chỉ giữ **một** cách và nó vẫn tên `ship`; qemu/emulation bị xoá hẳn.
+
+- `ship --container ID [--arch=a,b] -o FILE.tar.gz`: bundle chứa **một rootfs sẵn sàng cho từng CPU**
+  (base image của CPU đó + đúng những file container đã thêm/sửa). Máy đích không cần mạng, không chọn
+  arch — `ship --unpack` tự chọn variant khớp CPU.
+- Mặc định `--arch` = CPU của máy pack; menu Ship hỏi "Which machines should run it?" (This CPU /
+  + x86_64 / + x86_64 + aarch64). Base của CPU khác được tải một lần ở máy pack.
+- `ship --inspect` in `runs on: aarch64, x86_64`; bundle không có variant cho CPU này → `unpack` nói
+  rõ và chỉ cách pack lại.
+
+Đo thật (bundle tạo trên box S905W aarch64, mở trên laptop x86_64):
+
+| | |
+|---|---|
+| Bundle 2 variant | **8 405 077 B** (aarch64 5,2 MB + x86_64 5,2 MB thô trong tar.gz) |
+| `ship --inspect` | `runs on: aarch64, x86_64` |
+| `ship --unpack` trên laptop | `unpacked: proj (stopped)`; busybox trong rootfs là **x86-64 ELF** |
+| File project | `opt/app/m.txt` = `hello-multi`, `opt/app/b.bin` = 20 000 B — còn nguyên |
+| Emulation | không dùng; `--emulate`/qemu đã bị xoá khỏi binary và tài liệu |
+| `smoke-ui.sh` (laptop) | **28 PASS / 0 FAIL** |
+| `test.sh` (box) | **205 PASS / 0 FAIL / 1 SKIP / 206** (thêm P4.7b: 4 check multi-CPU) |

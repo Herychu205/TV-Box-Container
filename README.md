@@ -80,13 +80,21 @@ One static Linux binary (musl, ~350 KB), no daemon and no libc dependency:
 | macOS | inside a Linux VM (or the Docker Desktop VM); the kernel features it needs do not exist on Darwin |
 | Any OS, no Linux | can still carry the file: a bundle is an ordinary `.tar.gz` |
 
-Containers move between CPUs two ways, neither of them emulation:
+Containers move between CPUs with `ship`, and the file carries everything it needs:
 
-- **Tiny:** `minicontainer ship --container <id> --portable -o FILE.tar.gz` carries the base image
-  name plus only the files you changed. Measured: **42 KB** against 3.85 MB for the whole rootfs; the
-  target pulls the base once for its own CPU and runs it natively.
-- **Offline:** `minicontainer export --arch=<target> --base=<image ref> <image> -o FILE.tar.gz`
-  carries the target-arch base inside, so an offline machine of that architecture can `import` it.
+```bash
+# on the box (aarch64), for the laptop as well
+sudo minicontainer ship --container app --arch=aarch64,x86_64 -o app.tar.gz
+
+# on the laptop (x86_64) - it picks the x86_64 variant by itself
+sudo minicontainer ship --unpack app.tar.gz
+sudo minicontainer start app
+```
+
+The bundle holds one ready rootfs per CPU (base image + the files you changed), so the other
+machine needs no network and no second build. `--arch` defaults to this machine; the menu asks
+which machines should run it. The base image for another CPU is downloaded once, on the packing
+machine.
 
 ## Ship one image to another architecture
 

@@ -384,6 +384,20 @@ out:
     return rc;
 }
 
+/* "busybox:latest" / "docker.io/library/alpine:3.19" -> the store directory name. */
+void img_store_name(const char *ref, char *out, size_t n) {
+    const char *p = strrchr(ref, '/');
+    p = p ? p + 1 : ref;
+    size_t o = 0;
+    for (; *p && o + 1 < n; p++) {
+        char c = *p;
+        if (c == ':' || c == '/' || c == '@') c = '-';
+        out[o++] = c;
+    }
+    out[o] = 0;
+    if (!o) snprintf(out, n, "image");
+}
+
 int img_rootfs(const char *name, char *out, size_t n) {
     char dir[PATH_MAX];
     fmt_path(dir, sizeof dir, "%s/images/%s", img_base(), name);

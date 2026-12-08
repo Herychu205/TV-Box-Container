@@ -234,16 +234,7 @@ static int dir_arch(const char *dir, char *out, size_t n) {
 
 /* img.c keys by the last component, replacing ':' '/' '@' with '-'. */
 static void store_name(const char *ref, char *out, size_t n) {
-    const char *p = strrchr(ref, '/');
-    p = p ? p + 1 : ref;
-    size_t o = 0;
-    for (; *p && o + 1 < n; p++) {
-        char c = *p;
-        if (c == ':' || c == '/' || c == '@') c = '-';
-        out[o++] = c;
-    }
-    out[o] = 0;
-    if (!o) snprintf(out, n, "image");
+    img_store_name(ref, out, n);
 }
 
 static int image_dir(const char *image, char *out, size_t n) {
@@ -321,6 +312,23 @@ static int target_base(const char *ref, const char *target, const char *store,
     }
     printf("export: base %s (%s) -> temp rootfs\n", ref, target);
     return 0;
+}
+
+/* Public: a rootfs of 'ref' for 'arch'. The native arch comes from the real
+ * store; another arch is pulled once into /var/tmp/mc-base-<arch> and reused. */
+int mc_base_for_arch(const char *ref, const char *arch, char *rootfs, size_t n) {
+    if (!arch || !*arch) return -1;
+    if (strcmp(arch, MC_ARCH) == 0) {
+        char name[BUF_SIZE_MEDIUM], dir[PATH_MAX];
+        store_name(ref, name, sizeof name);
+        if (fmt_path(dir, sizeof dir, "%s/images/%s/rootfs", img_base(), name) < 0) return -1;
+        if (access(dir, F_OK) != 0) return -1;
+        snprintf(rootfs, n, "%s", dir);
+        return 0;
+    }
+    char store[PATH_MAX];
+    if (fmt_path(store, sizeof store, "/var/tmp/mc-base-%s", arch) < 0) return -1;
+    return target_base(ref, arch, store, rootfs, n);
 }
 
 /* ---- delta apply ------------------------------------------------------ */

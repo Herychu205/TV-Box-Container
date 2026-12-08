@@ -455,7 +455,30 @@ static int portable_apply(const char *listdir, const char *filesdir, const char 
     return rc;
 }
 
-int do_ship_portable(const char *id, const char *out) {
+/* Architecture of an ELF file, or -1 when it is not ELF (scripts, data, ...). */
+static int ship_elf_arch(const char *path, char *out, size_t n) {
+    int fd = open(path, O_RDONLY | O_CLOEXEC);
+    if (fd < 0) return -1;
+    unsigned char h[20];
+    ssize_t r = read(fd, h, sizeof h);
+    close(fd);
+    if (r < (ssize_t)sizeof h) return -1;
+    if (h[0] != 0x7f || h[1] != 'E' || h[2] != 'L' || h[3] != 'F') return -1;
+    unsigned m = (unsigned)h[18] | ((unsigned)h[19] << 8);
+    const char *a = NULL;
+    switch (m) {
+    case 183: a = "aarch64"; break;
+    case 62:  a = "x86_64"; break;
+    case 40:  a = "armv7l"; break;
+    case 243: a = "riscv64"; break;
+    case 3:   a = "i386"; break;
+    default: return -1;
+    }
+    snprintf(out, n, "%s", a);
+    return 0;
+}
+
+int do_ship_container(const char *id, const char *out, const char *archlist) {
     if (!valid_name(id)) {
         fprintf(stderr, "minicontainer: ship: invalid container id\n");
         return 1;
@@ -484,8 +507,9 @@ int do_ship_portable(const char *id, const char *out) {
         }
         if (c) fclose(c);
     }
-    char base[PATH_MAX];
-    if (!image[0] || img_rootfs(image, base, sizeof base) != 0 || access(base, F_OK) != 0) {
+    char base[PATH_MAX], store[PATH_MAX];
+    img_store_name(image, store, sizeof store);
+    if (!image[0] || img_rootfs(store, base, sizeof base) != 0 || access(base, F_OK) != 0) {
         fprintf(stderr, "minicontainer: ship --portable: '%s' has no base image in the store here.\n"
                         "  A portable bundle needs the base to compute what changed.\n"
                         "  Pull it first (minicontainer pull %s), or pack the whole container.\n",
@@ -543,77 +567,144 @@ int do_ship_portable(const char *id, const char *out) {
         pl_free(&pl);
         return 1;
     }
-    char cdir[PATH_MAX], ccfg[PATH_MAX], cargv[PATH_MAX], drstage[PATH_MAX], dlist[PATH_MAX];
-    fmt_path(cdir, sizeof cdir, "%s/container", stage);
-    fmt_path(ccfg, sizeof ccfg, "%s/config", cdir);
-    fmt_path(cargv, sizeof cargv, "%s/argv", cdir);
-    fmt_path(drstage, sizeof drstage, "%s/rootfs", cdir);
-    fmt_path(dlist, sizeof dlist, "%s/delta.list", cdir);
+
+    /* Which machines this one file should run on. Default: this CPU plus the two
+     * mainstream ones; a base image for another CPU is fetched here, once. */
+    char archs[6][32];
+    int na = 0;
+    if (archlist && *archlist) {
+        char tmp[BUF_SIZE_MEDIUM];
+        snprintf(tmp, sizeof tmp, "%s", archlist);
+        for (char *t = strtok(tmp, ","); t && na < 6; t = strtok(NULL, ",")) {
+            while (*t == ' ') t++;
+            if (*t) snprintf(archs[na++], 32, "%s", t);
+        }
+    } else {
+        /* Default: this machine only. Another CPU means downloading its base image
+         * here, so that is an explicit choice (--arch, or the menu's question). */
+        snprintf(archs[na++], 32, "%s", MC_ARCH);
+    }
+
+    char varch[6][32], vtar[6][64], vsha[6][65];
+    long long vsize[6];
+    int nv = 0;
     int rc = 1;
-    if (ship_mkdirs(drstage) != 0 || ship_cp(cfg, ccfg) != 0) {
-        fprintf(stderr, "minicontainer: ship: cannot stage the container\n");
+
+    for (int ai = 0; ai < na; ai++) {
+        char base[PATH_MAX];
+        if (mc_base_for_arch(image, archs[ai], base, sizeof base) != 0) {
+            printf("ship: skipping %s - no '%s' base for that CPU here\n", archs[ai], image);
+            printf("      (minicontainer pull --platform=linux/%s %s)\n", archs[ai], image);
+            continue;
+        }
+        char adir[PATH_MAX], aroot[PATH_MAX], acfg[PATH_MAX], aargv[PATH_MAX], acmd[PATH_MAX];
+        fmt_path(adir, sizeof adir, "%s/v-%s", stage, archs[ai]);
+        fmt_path(aroot, sizeof aroot, "%s/rootfs", adir);
+        fmt_path(acfg, sizeof acfg, "%s/config", adir);
+        fmt_path(aargv, sizeof aargv, "%s/argv", adir);
+        if (ship_mkdirs(adir) != 0 || ship_cp(cfg, acfg) != 0) {
+            fprintf(stderr, "minicontainer: ship: cannot stage %s\n", archs[ai]);
+            continue;
+        }
+        {   /* the base for this CPU, then this container's own files on top */
+            char *const cp[] = { "/usr/bin/cp", "-a", base, aroot, NULL };
+            if (run_wait(cp) != 0) {
+                fprintf(stderr, "minicontainer: ship: cannot copy the %s base\n", archs[ai]);
+                continue;
+            }
+        }
+        {
+            char srcargv[PATH_MAX], srccmd[PATH_MAX];
+            fmt_path(srcargv, sizeof srcargv, "%s/argv", dir);
+            fmt_path(srccmd, sizeof srccmd, "%s/cmd", dir);
+            if (access(srcargv, R_OK) == 0) ship_cp(srcargv, aargv);
+            if (access(srccmd, R_OK) == 0) ship_cp(srccmd, acmd);
+        }
+        int bad = 0;
+        for (size_t i = 0; i < pl.n; i++) {
+            const char *rel = pl.v[i] + 2;
+            if (pl.v[i][0] == 'D') {
+                char dst[PATH_MAX];
+                if (fmt_path(dst, sizeof dst, "%s/%s", aroot, rel) == 0) {
+                    char *const rm[] = { "/usr/bin/rm", "-rf", dst, NULL };
+                    run_wait(rm);
+                }
+                continue;
+            }
+            char src[PATH_MAX], a[BUF_SIZE_SMALL];
+            if (fmt_path(src, sizeof src, "%s/%s", rootfs, rel) < 0) { bad = 1; break; }
+            if (strcmp(archs[ai], MC_ARCH) != 0 && ship_elf_arch(src, a, sizeof a) == 0 &&
+                strcmp(a, archs[ai]) != 0) {
+                fprintf(stderr, "ship: /%s is a %s binary, cannot carry it to %s\n",
+                        rel, a, archs[ai]);
+                bad = 1;
+                break;
+            }
+            if (portable_copy(rootfs, rel, aroot) != 0) {
+                fprintf(stderr, "minicontainer: ship: cannot copy /%s\n", rel);
+                bad = 1;
+                break;
+            }
+        }
+        if (bad) {
+            printf("ship: skipping %s (see above)\n", archs[ai]);
+            continue;
+        }
+        char ctar[PATH_MAX];
+        fmt_path(ctar, sizeof ctar, "%s/container-%s.tar", adir, archs[ai]);
+        {
+            char *const tav[] = { "/usr/bin/tar", "-cf", ctar, "-C", adir,
+                                  "--numeric-owner", "--xattrs", "--xattrs-include=*", ".", NULL };
+            if (run_wait(tav) != 0) {
+                fprintf(stderr, "minicontainer: ship: cannot archive %s\n", archs[ai]);
+                continue;
+            }
+        }
+        char hex[65] = "", buf[BUF_SIZE_XLARGE];
+        {
+            char *const sh[] = { "/usr/bin/sha256sum", ctar, NULL };
+            if (run_capture(sh, buf, sizeof buf) != 0 || strlen(buf) < 64) {
+                fprintf(stderr, "minicontainer: ship: cannot hash %s\n", archs[ai]);
+                continue;
+            }
+            memcpy(hex, buf, 64);
+            hex[64] = 0;
+        }
+        struct stat st;
+        snprintf(varch[nv], sizeof varch[0], "%s", archs[ai]);
+        fmt_path(vtar[nv], sizeof vtar[0], "v-%s/container-%s.tar", archs[ai], archs[ai]);
+        snprintf(vsha[nv], sizeof vsha[0], "%s", hex);
+        vsize[nv] = (stat(ctar, &st) == 0) ? (long long)st.st_size : 0;
+        printf("ship: %-8s ready (%lld bytes)\n", archs[ai], vsize[nv]);
+        nv++;
+    }
+    if (nv == 0) {
+        fprintf(stderr, "minicontainer: ship: no variant could be built (no base image for any CPU?)\n");
         goto out;
     }
+
     {
-        char srcargv[PATH_MAX];
-        fmt_path(srcargv, sizeof srcargv, "%s/argv", dir);
-        if (access(srcargv, R_OK) == 0) ship_cp(srcargv, cargv);
-    }
-    {
-        char srccmd[PATH_MAX], dstcmd[PATH_MAX];
-        fmt_path(srccmd, sizeof srccmd, "%s/cmd", dir);
-        fmt_path(dstcmd, sizeof dstcmd, "%s/cmd", cdir);
-        if (access(srccmd, R_OK) == 0) ship_cp(srccmd, dstcmd);
-    }
-    {   /* delta.list + the files it names */
-        FILE *lf = fopen(dlist, "w");
-        if (!lf) { fprintf(stderr, "minicontainer: ship: cannot write the delta list\n"); goto out; }
-        for (size_t i = 0; i < pl.n; i++) {
-            fprintf(lf, "%s\n", pl.v[i]);
-            if (pl.v[i][0] != 'D')
-                if (portable_copy(rootfs, pl.v[i] + 2, drstage) != 0) {
-                    fprintf(stderr, "minicontainer: ship: cannot copy /%s\n", pl.v[i] + 2);
-                    fclose(lf);
-                    goto out;
-                }
+        char ts[BUF_SIZE_SMALL];
+        time_t now = time(NULL);
+        struct tm tmv;
+        gmtime_r(&now, &tmv);
+        strftime(ts, sizeof ts, "%Y-%m-%dT%H:%M:%SZ", &tmv);
+        char mpath[PATH_MAX], mbuf[BUF_SIZE_XLARGE * 2];
+        fmt_path(mpath, sizeof mpath, "%s/manifest.json", stage);
+        int w = snprintf(mbuf, sizeof mbuf,
+                         "{\n  \"kind\": \"container\",\n  \"name\": \"%s\",\n"
+                         "  \"base\": \"%s\",\n  \"created\": \"%s\",\n"
+                         "  \"files\": %zu,\n  \"variants\": [",
+                         id, image, ts, pl.n);
+        for (int v = 0; v < nv; v++) {
+            w += snprintf(mbuf + w, sizeof mbuf - (size_t)w,
+                          "%s\n    { \"arch\": \"%s\", \"tar\": \"%s\", \"sha256\": \"%s\","
+                          " \"size\": %lld }",
+                          v ? "," : "", varch[v], vtar[v], vsha[v], vsize[v]);
         }
-        fclose(lf);
+        snprintf(mbuf + w, sizeof mbuf - (size_t)w, "\n  ]\n}\n");
+        write_file(mpath, mbuf);
     }
-    char ctar[PATH_MAX];
-    fmt_path(ctar, sizeof ctar, "%s/container.tar", stage);
-    {
-        char *const tav[] = { "/usr/bin/tar", "-cf", ctar, "-C", cdir,
-                              "--numeric-owner", "--xattrs", "--xattrs-include=*", ".", NULL };
-        if (run_wait(tav) != 0) {
-            fprintf(stderr, "minicontainer: ship: cannot archive the delta\n");
-            goto out;
-        }
-    }
-    char hex[65] = "", buf[BUF_SIZE_XLARGE];
-    {
-        char *const sh[] = { "/usr/bin/sha256sum", ctar, NULL };
-        if (run_capture(sh, buf, sizeof buf) != 0 || strlen(buf) < 64) {
-            fprintf(stderr, "minicontainer: ship: cannot hash container.tar\n");
-            goto out;
-        }
-        memcpy(hex, buf, 64);
-        hex[64] = 0;
-    }
-    struct stat st;
-    long long sz = (stat(ctar, &st) == 0) ? (long long)st.st_size : 0;
-    char ts[BUF_SIZE_SMALL];
-    time_t now = time(NULL);
-    struct tm tmv;
-    gmtime_r(&now, &tmv);
-    strftime(ts, sizeof ts, "%Y-%m-%dT%H:%M:%SZ", &tmv);
-    char mpath[PATH_MAX], mbuf[BUF_SIZE_XLARGE];
-    fmt_path(mpath, sizeof mpath, "%s/manifest.json", stage);
-    snprintf(mbuf, sizeof mbuf,
-             "{\n  \"kind\": \"portable\",\n  \"name\": \"%s\",\n  \"base\": \"%s\",\n"
-             "  \"arch\": \"%s\",\n  \"sha256\": \"%s\",\n  \"size\": %lld,\n"
-             "  \"created\": \"%s\"\n}\n",
-             id, image, MC_ARCH, hex, sz, ts);
-    write_file(mpath, mbuf);
     {
         char *const tav2[] = { "/usr/bin/tar", "-czf", (char *)out, "-C", stage, ".", NULL };
         if (run_wait(tav2) != 0) {
@@ -621,9 +712,8 @@ int do_ship_portable(const char *id, const char *out) {
             goto out;
         }
     }
-    printf("ship: portable bundle %s -> %s\n", id, out);
-    printf("      base image: %s (the other machine fetches its own %s build)\n", image, MC_ARCH);
-    printf("      files carried: %zu (changed or added by this container)\n", pl.n);
+    printf("ship: %s -> %s (%d variant%s, base image %s)\n", id, out, nv, nv == 1 ? "" : "s", image);
+    printf("      %zu file%s of its own travel with it\n", pl.n, pl.n == 1 ? "" : "s");
     rc = 0;
 out:
     {
@@ -634,119 +724,44 @@ out:
     return rc;
 }
 
-int do_ship_container(const char *id, const char *out) {
-    if (!valid_name(id)) {
-        fprintf(stderr, "minicontainer: ship: invalid container id\n");
-        return 1;
-    }
-    char dir[PATH_MAX], f[PATH_MAX], cfg[PATH_MAX], rootfs[PATH_MAX];
-    snprintf(dir, sizeof dir, "%s/%s", ship_state_base(), id);
-    fmt_path(cfg, sizeof cfg, "%s/config", dir);
-    if (access(cfg, R_OK) != 0) {
-        fprintf(stderr, "minicontainer: ship: no container '%s' with a saved config\n", id);
-        return 1;
-    }
-    fmt_path(f, sizeof f, "%s/rootfs", dir);
-    if (read_small(f, rootfs, sizeof rootfs) < 0 || access(rootfs, F_OK) != 0) {
-        fprintf(stderr, "minicontainer: ship: container '%s' has no rootfs on disk\n", id);
-        return 1;
-    }
-    fmt_path(f, sizeof f, "%s/pid", dir);
-    {
-        char pb[64];
-        if (read_small(f, pb, sizeof pb) == 0 && atoi(pb) > 0 && kill((pid_t)atoi(pb), 0) == 0)
-            printf("ship: note: '%s' is running - files may change while they are packed\n", id);
-    }
-
-    char stage[] = "/var/tmp/mc-ship-XXXXXX";
-    if (!mkdtemp(stage)) {
-        fprintf(stderr, "minicontainer: ship: mkdtemp: %s\n", strerror(errno));
-        return 1;
-    }
-    char cdir[PATH_MAX], ccfg[PATH_MAX], cargv[PATH_MAX], srcargv[PATH_MAX], dstroot[PATH_MAX];
-    fmt_path(cdir, sizeof cdir, "%s/container", stage);
-    fmt_path(ccfg, sizeof ccfg, "%s/config", cdir);
-    fmt_path(cargv, sizeof cargv, "%s/argv", cdir);
-    fmt_path(srcargv, sizeof srcargv, "%s/argv", dir);
-    fmt_path(dstroot, sizeof dstroot, "%s/rootfs", cdir);
-    int rc = 1;
-    if (ship_mkdirs(cdir) != 0 || ship_cp(cfg, ccfg) != 0 || ship_cp(srcargv, cargv) != 0) {
-        fprintf(stderr, "minicontainer: ship: cannot stage the container\n");
-        goto out;
-    }
-    {   /* ps reads this one line; keep it with the bundle */
-        char srccmd[PATH_MAX], dstcmd[PATH_MAX];
-        fmt_path(srccmd, sizeof srccmd, "%s/cmd", dir);
-        fmt_path(dstcmd, sizeof dstcmd, "%s/cmd", cdir);
-        if (access(srccmd, R_OK) == 0) ship_cp(srccmd, dstcmd);
-    }
-    /* Hardlinks: no data copy when /var/tmp and the rootfs share a filesystem. */
-    {
-        char *const hl[] = { "/usr/bin/cp", "-al", rootfs, dstroot, NULL };
-        if (run_wait(hl) != 0) {
-            char *const rr[] = { "/usr/bin/rm", "-rf", dstroot, NULL };
-            run_wait(rr);
-            char *const cp[] = { "/usr/bin/cp", "-a", rootfs, dstroot, NULL };
-            if (run_wait(cp) != 0) {
-                fprintf(stderr, "minicontainer: ship: cannot copy the rootfs\n");
-                goto out;
-            }
-        }
-    }
-    char ctar[PATH_MAX];
-    fmt_path(ctar, sizeof ctar, "%s/container.tar", stage);
-    {
-        char *const tav[] = { "/usr/bin/tar", "-cf", ctar, "-C", cdir,
-                              "--numeric-owner", "--xattrs", "--xattrs-include=*", ".", NULL };
-        if (run_wait(tav) != 0) {
-            fprintf(stderr, "minicontainer: ship: cannot archive the container\n");
-            goto out;
-        }
-    }
-    char hex[65] = "", buf[BUF_SIZE_XLARGE];
-    {
-        char *const sh[] = { "/usr/bin/sha256sum", ctar, NULL };
-        if (run_capture(sh, buf, sizeof buf) != 0 || strlen(buf) < 64) {
-            fprintf(stderr, "minicontainer: ship: cannot hash container.tar\n");
-            goto out;
-        }
-        memcpy(hex, buf, 64);
-        hex[64] = 0;
-    }
-    struct stat st;
-    long long sz = (stat(ctar, &st) == 0) ? (long long)st.st_size : 0;
-    char ts[BUF_SIZE_SMALL];
-    time_t now = time(NULL);
-    struct tm tmv;
-    gmtime_r(&now, &tmv);
-    strftime(ts, sizeof ts, "%Y-%m-%dT%H:%M:%SZ", &tmv);
-    char mpath[PATH_MAX], mb[BUF_SIZE_XLARGE];
+/* Multi-variant bundle: pick the tar for 'want'. Returns 0 with tar name + sha in
+ * out, 1 when the manifest has no variants, -1 with a list of what it does have. */
+static int ship_variant_pick(const char *stage, const char *want, char *tar, size_t tn,
+                             char *sha, size_t sn, char *have, size_t hn) {
+    char mpath[PATH_MAX];
     fmt_path(mpath, sizeof mpath, "%s/manifest.json", stage);
-    snprintf(mb, sizeof mb,
-             "{\n  \"kind\": \"container\",\n  \"name\": \"%s\",\n  \"arch\": \"%s\",\n"
-             "  \"sha256\": \"%s\",\n  \"size\": %lld,\n  \"created\": \"%s\"\n}\n",
-             id, MC_ARCH, hex, sz, ts);
-    write_file(mpath, mb);
-    {
-        char *const tav2[] = { "/usr/bin/tar", "-czf", (char *)out, "-C", stage, ".", NULL };
-        if (run_wait(tav2) != 0) {
-            fprintf(stderr, "minicontainer: ship: cannot write %s\n", out);
-            goto out;
+    char *js; jsmntok_t *t; int nt;
+    if (json_parse_file(mpath, &js, &t, &nt) < 0) return 1;
+    int vs = json_obj_get(js, t, 0, "variants");
+    if (vs < 0 || t[vs].type != JSMN_ARRAY) { json_free(js, t); return 1; }
+    int found = -1, count = 0;
+    if (have && hn) have[0] = 0;
+    for (int i = 0; i < t[vs].size; i++) {
+        int e = json_arr_nth(t, vs, i);
+        if (e < 0) continue;
+        char a[BUF_SIZE_SMALL] = "", tf[BUF_SIZE_MEDIUM] = "", sh[65] = "";
+        int ak = json_obj_get(js, t, e, "arch");
+        int tk = json_obj_get(js, t, e, "tar");
+        int sk = json_obj_get(js, t, e, "sha256");
+        if (ak >= 0) json_tok_copy(js, &t[ak], a, sizeof a);
+        if (tk >= 0) json_tok_copy(js, &t[tk], tf, sizeof tf);
+        if (sk >= 0) json_tok_copy(js, &t[sk], sh, sizeof sh);
+        count++;
+        if (have && hn) {
+            size_t l = strlen(have);
+            snprintf(have + l, hn - l, "%s%s", l ? ", " : "", a);
+        }
+        if (!strcmp(a, want) && tf[0]) {
+            snprintf(tar, tn, "%s", tf);
+            snprintf(sha, sn, "%s", sh);
+            found = 1;
         }
     }
-    printf("ship: container %s -> %s\n", id, out);
-    printf("  carries the whole rootfs and the saved settings; unpack it on a machine with %s\n", MC_ARCH);
-    rc = 0;
-out:
-    {
-        char *const r[] = { "/usr/bin/rm", "-rf", stage, NULL };
-        run_wait(r);
-    }
-    return rc;
+    json_free(js, t);
+    if (found > 0) return 0;
+    return count ? -1 : 1;
 }
 
-/* Unpack a bundle. Container bundles land as a stopped container; an image
- * bundle (made by `export`) is handed to do_import(). */
 int do_ship_unpack(const char *bundle) {
     char stage[] = "/var/tmp/mc-ship-XXXXXX";
     if (!mkdtemp(stage)) {
@@ -765,6 +780,23 @@ int do_ship_unpack(const char *bundle) {
         char *const r[] = { "/usr/bin/rm", "-rf", stage, NULL };
         run_wait(r);
         return do_import(bundle, NULL);         /* no manifest: let import explain */
+    }
+    const char *tarname = "container.tar";
+    char vtar[BUF_SIZE_MEDIUM] = "", vhave[BUF_SIZE_MEDIUM] = "";
+    if (strcmp(m.kind, "container") == 0) {
+        int vp = ship_variant_pick(stage, MC_ARCH, vtar, sizeof vtar, m.sha, sizeof m.sha,
+                                   vhave, sizeof vhave);
+        if (vp == 0) tarname = vtar;
+        else if (vp < 0) {
+            fprintf(stderr,
+                    "minicontainer: unpack: this bundle has %s; this machine is %s.\n"
+                    "  Pack it again for this CPU:  minicontainer ship --container <id>"
+                    " --arch=%s -o <file>\n",
+                    vhave, MC_ARCH, MC_ARCH);
+            char *const r[] = { "/usr/bin/rm", "-rf", stage, NULL };
+            run_wait(r);
+            return 1;
+        }
     }
     if (strcmp(m.kind, "portable") == 0) {
         /* Base image for THIS machine + the delta the bundle carries. */
@@ -876,7 +908,7 @@ int do_ship_unpack(const char *bundle) {
         return 1;
     }
     char ctar[PATH_MAX], hex[65] = "", buf[BUF_SIZE_XLARGE];
-    fmt_path(ctar, sizeof ctar, "%s/container.tar", stage);
+    fmt_path(ctar, sizeof ctar, "%s/%s", stage, tarname);
     {
         char *const sh[] = { "/usr/bin/sha256sum", ctar, NULL };
         if (run_capture(sh, buf, sizeof buf) != 0 || strlen(buf) < 64) {
@@ -1016,12 +1048,15 @@ int do_ship_inspect(const char *bundle) {
         } else {
             printf("file:    %s\n", bundle);
             int portable = strcmp(m.kind, "portable") == 0;
-            printf("kind:    %s\n", portable ? "portable container (base image + your files)"
+            char vhave[BUF_SIZE_MEDIUM] = "";
+            ship_variant_pick(stage, "", NULL, 0, NULL, 0, vhave, sizeof vhave);
+            printf("kind:    %s\n", portable ? "container (base image + your files)"
                                     : strcmp(m.kind, "container") == 0
                                        ? "container (files + settings)" : "image (a program)");
             printf("name:    %s\n", m.name);
             if (portable) printf("base:    %s\n", m.base[0] ? m.base : "(not recorded)");
-            printf("arch:    %s\n", m.arch[0] ? m.arch : "(not recorded)");
+            if (vhave[0]) printf("runs on: %s\n", vhave);
+            else printf("arch:    %s\n", m.arch[0] ? m.arch : "(not recorded)");
             printf("created: %s\n", m.created[0] ? m.created : "(not recorded)");
             if (portable) {
                 printf("\ninside container.tar:\n");
@@ -1033,11 +1068,8 @@ int do_ship_inspect(const char *bundle) {
                        m.base, bundle);
                 rc = 0;
             } else if (strcmp(m.kind, "container") == 0) {
-                printf("\ninside container.tar:\n");
-                printf("  config    the saved run settings (network, ram, cpu, ports, mounts)\n");
-                printf("  argv      the command the container runs\n");
-                printf("  rootfs/   the whole filesystem, including the project files\n");
-                printf("\nunpack it here:  minicontainer ship --unpack %s\n", bundle);
+                printf("\ninside each variant: config, argv and a ready rootfs (base + your files)\n");
+                printf("unpack it here:  minicontainer ship --unpack %s\n", bundle);
                 printf("then start it:   minicontainer start <name printed by unpack>\n");
             } else {
                 printf("\ninside image.tar: config.json, env, argv, meta, rootfs/\n");

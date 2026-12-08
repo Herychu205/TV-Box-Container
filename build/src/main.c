@@ -98,27 +98,27 @@ int main(int argc, char **argv) {
     }
     if (argc >= 2 && strcmp(argv[1], "ship") == 0) {
         const char *id = NULL, *out = NULL, *unpack = NULL, *inspect = NULL;
-        int portable = 0;
+        const char *archs = NULL;
         for (int i = 2; i < argc; i++) {
             if (strcmp(argv[i], "--container") == 0 && i + 1 < argc) id = argv[++i];
             else if (strcmp(argv[i], "-o") == 0 && i + 1 < argc) out = argv[++i];
             else if (strcmp(argv[i], "--out") == 0 && i + 1 < argc) out = argv[++i];
             else if (strcmp(argv[i], "--unpack") == 0 && i + 1 < argc) unpack = argv[++i];
             else if (strcmp(argv[i], "--inspect") == 0 && i + 1 < argc) inspect = argv[++i];
-            else if (strcmp(argv[i], "--portable") == 0) portable = 1;
+            else if (strcmp(argv[i], "--arch") == 0 && i + 1 < argc) archs = argv[++i];
+            else if (strncmp(argv[i], "--arch=", 7) == 0) archs = argv[i] + 7;
             else {
                 fprintf(stderr, "ship: unknown argument %s\n", argv[i]);
                 id = out = unpack = inspect = NULL;
                 break;
             }
         }
-        if (id && out && portable) return do_ship_portable(id, out);
-        if (id && out) return do_ship_container(id, out);
+        if (id && out) return do_ship_container(id, out, archs);
         if (unpack && !id) return do_ship_unpack(unpack);
         if (inspect && !id) return do_ship_inspect(inspect);
         fprintf(stderr,
                 "Usage: %s ship --container <id> -o <file>   one container, for another machine\n"
-                "       %s ship --container <id> --portable -o <file>   base image + only your files\n"
+                "       %s ship --container <id> [--arch=a,b] -o <file>  runs on those CPUs, offline\n"
                 "       %s ship --unpack <file>               put that container on this machine\n"
                 "       %s ship --inspect <file>              what is inside the file\n",
                 argv[0], argv[0], argv[0], argv[0]);

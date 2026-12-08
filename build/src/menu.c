@@ -2296,24 +2296,22 @@ static void ui_act_ship(void) {
     for (;;) {
         static const char *const label[] = {
             "Pack this container into one file",
-            "Pack it for any machine  (base image + only my files)",
             "Unpack a file onto this machine",
             "Look inside a file",
         };
         static const char *const help[] = {
-            "the whole container, files and settings - same CPU only",
-            "small file: the other machine adds its own build of the base image",
+            "runs on this CPU and on x86_64/aarch64; the base image is fetched here once",
             "puts the container here as STOPPED, then you start it",
-            "the name, the base image and what the file holds",
+            "which CPUs the file runs on and what it holds",
         };
         char status[64];
         ui_status(status, sizeof status);
-        int r = ui_menu("Ship  -  move a container to another machine", label, help, 4, &sel,
+        int r = ui_menu("Ship  -  move a container to another machine", label, help, 3, &sel,
                         UI_KEYS, status);
         ui_sel[ui_depth] = sel;
         if (r < 0) return;
 
-        int unpack_ = (r == 2), inspect_ = (r == 3);
+        int unpack_ = (r == 1), inspect_ = (r == 2);
         if (unpack_ || inspect_) {
             char path[PATH_MAX] = "";
             char body[4096] = "";
@@ -2369,18 +2367,28 @@ static void ui_act_ship(void) {
                          "Use letters, digits, - and _ only. No folders, no extension needed.");
             continue;
         }
+        /* Which CPUs should run this file? Anything but this one needs its base
+         * image downloaded here, once - so ask instead of surprising the user. */
+        static const char *const alabel[] = {
+            "This CPU only",
+            "This CPU + x86_64",
+            "This CPU + x86_64 + aarch64  (both mainstream)",
+        };
+        static const char *const ahelp[] = {
+            "smallest file; another CPU needs a repack",
+            "adds the x86_64 base image (a PC class machine)",
+            "adds both; the file then runs on either machine offline",
+        };
+        static int asel2;
+        int ap = ui_menu("Which machines should run it?", alabel, ahelp, 3, &asel2, UI_KEYS, status);
+        if (ap < 0) continue;
+        static char archbuf[128];
+        snprintf(archbuf, sizeof archbuf, "%s", MC_ARCH);
+        if (ap >= 1) strncat(archbuf, ",x86_64", sizeof archbuf - strlen(archbuf) - 1);
+        if (ap >= 2) strncat(archbuf, ",aarch64", sizeof archbuf - strlen(archbuf) - 1);
         char body[4096] = "";
-        char *a[] = { (char *)ui_self(), (char *)"ship", (char *)"--container",
-                      names[p], (char *)(r == 1 ? "--portable" : "--container"), (char *)"-o",
-                      path, NULL };
-        /* keep the argument list well formed */
-        if (r == 1) {
-            a[1] = (char *)"ship"; a[2] = (char *)"--container"; a[3] = names[p];
-            a[4] = (char *)"--portable"; a[5] = (char *)"-o"; a[6] = path; a[7] = NULL;
-        } else {
-            a[1] = (char *)"ship"; a[2] = (char *)"--container"; a[3] = names[p];
-            a[4] = (char *)"-o"; a[5] = path; a[6] = NULL;
-        }
+        char *a[] = { (char *)ui_self(), (char *)"ship", (char *)"--container", names[p],
+                      (char *)"--arch", archbuf, (char *)"-o", path, NULL };
         if (ui_run_quiet(a, body, sizeof body) != 0) {
             ui_show_text("The container could not be packed", body);
             continue;

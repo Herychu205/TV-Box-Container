@@ -425,14 +425,12 @@ Lệnh: `minicontainer ship --container ID --portable -o FILE.tar.gz`.
 - Unpack → container được cài thành **STOPPED** với tên mới nếu trùng (`app` → `app-1`), rootfs riêng
   ở `/var/lib/minicontainer/containers/<name>/rootfs`; in ra lệnh `minicontainer start <name>`.
   Bind mount (`-v`) không nằm trong bundle — đường dẫn host đó phải tồn tại ở máy đích (menu in cảnh báo).
-- **Khác kiến trúc: dùng bundle portable, không giả lập.** `minicontainer ship --container ID
-  --portable -o FILE.tar.gz` chỉ mang **tên image gốc + những file bạn đã thêm/sửa** (`delta.list`).
-  Máy đích tự lấy image đó **cho CPU của nó** (đã có trong store, hoặc `pull` một lần) rồi áp delta →
-  chạy native. Đo thật: 20 KB file riêng → bundle **42 KB** thay vì 3,85 MB; container không có file
-  riêng → **~1 KB**. Bundle đầy đủ (mục 1) thì chỉ đi được giữa hai máy cùng kiến trúc.
-- **Máy đích không có mạng:** dùng image bundle tự chứa cho đúng arch đó —
-  `minicontainer export --arch=x86_64 --base=busybox:latest <image> -o FILE.tar.gz` (máy pack cần mạng
-  một lần để lấy base; bundle ~4 MB và `import` được offline ở máy đích cùng arch).
+- **Khác kiến trúc: một file, nhiều CPU.** `minicontainer ship --container ID --arch=aarch64,x86_64
+  -o FILE.tar.gz` (mặc định: CPU của máy đang pack; menu hỏi "Which machines should run it?"). Mỗi
+  variant = base image của CPU đó + đúng những file container đã thêm/sửa, nên máy đích **không cần
+  mạng**, chỉ chọn đúng variant của nó. `ship --inspect` in `runs on: aarch64, x86_64`.
+  Đo thật: bundle 8,4 MB (2 variant) từ box aarch64 → mở trên laptop x86_64: chọn variant x86_64,
+  file project còn nguyên, chạy native (không qemu).
 - sha256 của `container.tar` được kiểm khi unpack; file bị cắt/sửa bị từ chối.
 - `rm` container đã unpack sẽ xoá luôn bản rootfs riêng của nó (không để rác); rootfs của image dùng
   chung thì không bị xoá.

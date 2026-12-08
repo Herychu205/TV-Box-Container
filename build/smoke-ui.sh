@@ -156,12 +156,17 @@ JSON
     #     on screen (the old prompt asked for a path and ran with an empty -o).
     st2="$tmp/home"; mkdir -p "$st2"
     sleep 600 & squatter2=$!
-    mkdir -p "$tmp/state2/packme"
+    mkdir -p "$tmp/state2/packme" "$tmp/base2/images/alpine-3.19/rootfs/bin"
+    printf 'base\n' >"$tmp/base2/images/alpine-3.19/rootfs/bin/base"
+    printf 'name=alpine-3.19\ntag=alpine:3.19\narch=%s\n' "$(uname -m)" \
+        >"$tmp/base2/images/alpine-3.19/meta"
     printf 'rootfs=/tmp/not-real\nimage=alpine-3.19\nnet=host\n' >"$tmp/state2/packme/config"
+    printf '/tmp/not-real\n' >"$tmp/state2/packme/rootfs"
+    printf '/bin/sh\000-i\000' >"$tmp/state2/packme/argv"
     printf '%s\n' "$squatter2" >"$tmp/state2/packme/pid"
     ( sleep 1; printf '7'; sleep 0.6; printf '\r'; sleep 0.8; printf '\r'; sleep 0.8
-      printf '\r'; sleep 2 ) \
-        | timeout 30 script -qec "HOME=$st2 MC_STATE_BASE=$tmp/state2 $MC menu" /dev/null >"$tmp/tui5b" 2>&1
+      printf '\r'; sleep 0.8; printf '\r'; sleep 3 ) \
+        | timeout 30 script -qec "HOME=$st2 MC_STATE_BASE=$tmp/state2 MC_IMG_BASE=$tmp/base2 $MC menu" /dev/null >"$tmp/tui5b" 2>&1
     rc=$?
     kill "$squatter2" 2>/dev/null
     pkill -f "minicontainer menu" 2>/dev/null
@@ -329,18 +334,22 @@ JSON
     #     The name is all the user types; the folder and .tar.gz are the tool's job.
     st="$tmp/shipstate"; mkdir -p "$st/app" "$tmp/shiproot/bin" "$tmp/shiphome"
     printf 'hi\n' >"$tmp/shiproot/bin/hi"
+    mkdir -p "$tmp/shipimg/images/alpine-3.19/rootfs/bin"
+    printf 'base\n' >"$tmp/shipimg/images/alpine-3.19/rootfs/bin/base"
+    printf 'name=alpine-3.19\ntag=alpine:3.19\narch=%s\n' "$(uname -m)" \
+        >"$tmp/shipimg/images/alpine-3.19/meta"
     printf 'rootfs=%s\nimage=alpine-3.19\nnet=host\nram=64M\n' "$tmp/shiproot" >"$st/app/config"
     printf '/bin/sh\000-i\000' >"$st/app/argv"
     printf '/bin/sh -i\n' >"$st/app/cmd"
     echo 0 >"$st/app/pid"
     echo "$tmp/shiproot" >"$st/app/rootfs"
     ( sleep 1; printf '7'; sleep 0.6; printf '\r'; sleep 0.6; printf '\r'; sleep 0.6
-      printf 'bundle\r'; sleep 2
+      printf 'bundle\r'; sleep 0.8; printf '\r'; sleep 2
       printf 'q'; sleep 0.5; printf 'q'; sleep 0.5; printf 'q'; sleep 0.5 ) \
         | timeout 40 script -qec "HOME=$tmp/shiphome MC_STATE_BASE=$st MC_IMG_BASE=$tmp/shipimg $MC menu" /dev/null >"$tmp/tui16" 2>&1
     rc=$?
     if grep -aq "saved as   $tmp/shiphome/ship/bundle.tar.gz" "$tmp/tui16" \
-        && tar tzf "$tmp/shiphome/ship/bundle.tar.gz" 2>/dev/null | grep -q "container/rootfs/bin/hi"; then
+        && tar tzf "$tmp/shiphome/ship/bundle.tar.gz" 2>/dev/null | grep -q "v-.*/container-.*\.tar"; then
         ok "menu (pty): Ship packs the container into HOME/ship/<name>.tar.gz"
     else
         bad "menu pty ship pack" "rc=$rc"
@@ -361,12 +370,20 @@ JSON
 { "kind": "container", "name": "faraway", "arch": "$foreign",
   "sha256": "$sum", "size": $sz, "created": "2026-01-01T00:00:00Z" }
 JSON
-    ( cd "$bx" && tar czf ../faraway.tar.gz manifest.json container.tar ) 2>/dev/null
+    mkdir -p "$bx/v-$foreign"
+    ( cd "$bx/container" && tar cf ../v-$foreign/container-$foreign.tar . ) 2>/dev/null
+    cat >"$bx/manifest.json" <<JSON
+{ "kind": "container", "name": "faraway", "base": "busybox-latest",
+  "created": "2026-01-01T00:00:00Z",
+  "variants": [ { "arch": "$foreign", "tar": "v-$foreign/container-$foreign.tar",
+                  "sha256": "$sum", "size": $sz } ] }
+JSON
+    ( cd "$bx" && tar czf ../faraway.tar.gz manifest.json v-$foreign ) 2>/dev/null
     out=$(HOME="$tmp/xhome" MC_STATE_BASE="$tmp/xstate" MC_IMG_BASE="$tmp/ximg" \
           "$MC" ship --unpack "$tmp/faraway.tar.gz" 2>&1)
-    if printf '%s' "$out" | grep -q "cannot move between architectures" \
-        && printf '%s' "$out" | grep -q -- "--portable"; then
-        ok "ship: a foreign whole-rootfs bundle is refused and points at --portable"
+    if printf '%s' "$out" | grep -q "this bundle has" \
+        && printf '%s' "$out" | grep -q -- "--arch="; then
+        ok "ship: a bundle built for another CPU says so and how to repack"
     else
         bad "ship cross-arch" "$(printf '%s' "$out" | head -2)"
     fi

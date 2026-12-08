@@ -247,8 +247,7 @@ int export_image_dir(const char *dir, const char *label, const char *out,
 int do_export_multi(int argc, char **argv);
 int do_import(const char *bundle, const char *key);
 /* ship.c — a whole container (state + rootfs) in one file, for another machine. */
-int do_ship_container(const char *id, const char *out);
-int do_ship_portable(const char *id, const char *out);
+int do_ship_container(const char *id, const char *out, const char *archs);
 int do_ship_unpack(const char *bundle);
 int do_ship_inspect(const char *bundle);
 
@@ -257,6 +256,7 @@ struct mc_manifest;
 int mc_manifest_build(const char *rootfs, struct mc_manifest **out);
 void mc_manifest_free(struct mc_manifest *m);
 int mc_manifest_has(const struct mc_manifest *m, const char *path);
+int mc_base_for_arch(const char *ref, const char *arch, char *rootfs, size_t n);
 int mc_manifest_save(const struct mc_manifest *m, const char *path);
 int mc_manifest_load(const char *path, struct mc_manifest **out);
 int mc_manifest_delta(const struct mc_manifest *base, const struct mc_manifest *cur,
@@ -264,6 +264,7 @@ int mc_manifest_delta(const struct mc_manifest *base, const struct mc_manifest *
 int mc_manifest_diff(const struct mc_manifest *base, const struct mc_manifest *cur,
                      int (*cb)(char op, const char *path, void *ctx), void *ctx);
 int img_rootfs(const char *name, char *out, size_t n);
+void img_store_name(const char *ref, char *out, size_t n);
 int do_images(int json);
 int do_rmi(const char *name);
 int img_save(const char *name, const char *out);
