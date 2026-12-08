@@ -20,9 +20,24 @@ Menu nói chuyện như một sản phẩm, không như một terminal: bỏ h�
   "Somewhere else - type a path" cho file chép tay từ máy khác; kết quả là một trang ngắn
   (`unpacked: app-2 (stopped)`, `start: minicontainer start app-2`).
 
+### One bundle, any machine (through qemu)
+
+- `ship --unpack` trên máy **khác kiến trúc** giờ không từ chối ngay: nó tìm `qemu-<arch>-static`
+  (aarch64/x86_64/armv7l/riscv64/i386). Có → unpack bình thường, ghi `emulate=1` vào config của
+  container và in `It will run under /usr/bin/qemu-aarch64-static (4-20x slower, same files)`.
+  Không có → báo đúng một dòng: `apt install qemu-user-static`.
+- Bundle **không to thêm một byte** (manifest đã có `arch`); máy đích cần một gói hệ thống một lần
+  (~vài MB) là chạy được. Đây đúng là cách Docker chạy `--platform` khác kiến trúc.
+- Màn chi tiết container có thêm dòng `emulated`: `yes - through qemu, it is slower` / `no, the
+  machine's own CPU`.
+- Đo trên laptop x86_64 với bundle aarch64 thật: `unpack` → `emulate=1` + rootfs đầy đủ; chạy
+  `qemu-aarch64-static` trên chính rootfs đó → `EMU-OK`. Chưa đo được một lần **start** đầy đủ
+  trong runtime cho container emulated (laptop không có root, box chỉ có aarch64): phần này cần
+  một lần chạy `MC_STATE_BASE=... sudo minicontainer start <id>` trên máy có root.
+
 ### Verified
 
-- `smoke-ui.sh` **27 PASS / 0 FAIL** (laptop), `test.sh` trên box **201 PASS / 0 FAIL / 1 SKIP / 202**.
+- `smoke-ui.sh` **28 PASS / 0 FAIL** (laptop), `test.sh` trên box **201 PASS / 0 FAIL / 1 SKIP / 202**.
 - Ship qua menu trên box: giữ đúng tên `demo` → `/root/ship/demo.tar.gz`, 3.6 MB, sha256 in trên màn hình.
 - File bundle aarch64 chép sang laptop x86_64: `ship --inspect` đọc được (kind/name/arch), còn
   `ship --unpack` **từ chối** với rc=1 và lý do rõ ràng (rootfs là binary aarch64).

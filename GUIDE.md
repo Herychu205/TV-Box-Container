@@ -411,15 +411,18 @@ cần Docker ở máy đích.
  3  What is inside the file?
 ```
 
-- Pack → chọn container trong danh sách (kèm trạng thái), đặt đường dẫn (mặc định `~/<name>.tar.gz`);
-  xong hiện file, dung lượng, sha256. Bên trong: `manifest.json` (kind/name/arch/size/sha256/created) +
+- Pack → chọn container trong danh sách (kèm trạng thái), rồi **chỉ đặt tên**; đuôi `.tar.gz` và thư
+  mục (`~/ship/`) là của công cụ. Xong hiện `saved as /root/ship/<ten>.tar.gz`, dung lượng, sha256. Bên trong: `manifest.json` (kind/name/arch/size/sha256/created) +
   `container.tar` (config, argv, rootfs/). Container đang chạy vẫn pack được nhưng có cảnh báo file
   có thể đổi giữa lúc pack.
 - Unpack → container được cài thành **STOPPED** với tên mới nếu trùng (`app` → `app-1`), rootfs riêng
   ở `/var/lib/minicontainer/containers/<name>/rootfs`; in ra lệnh `minicontainer start <name>`.
   Bind mount (`-v`) không nằm trong bundle — đường dẫn host đó phải tồn tại ở máy đích (menu in cảnh báo).
-- Chỉ cùng kiến trúc CPU (rootfs chứa binary thật). Khác kiến trúc → từ chối rõ ràng; muốn chuyển app
-  sang arch khác thì dùng image bundle (`export`/`import`).
+- **Khác kiến trúc vẫn chạy được** nếu máy đích có `qemu-user-static` (một gói hệ thống, cài một lần:
+  `apt install qemu-user-static`). Unpack sẽ tự tìm `qemu-<arch>-static`, ghi `emulate=1` vào config
+  và in `It will run under … (4-20x slower, same files)`; màn chi tiết container hiện dòng `emulated`.
+  Bundle **không to thêm** — đúng cách Docker chạy `--platform` khác arch. Không có qemu thì unpack từ
+  chối kèm đúng lệnh cài. Muốn nhanh bằng CPU thật thì dùng image bundle (`export`/`import`) cho arch đó.
 - sha256 của `container.tar` được kiểm khi unpack; file bị cắt/sửa bị từ chối.
 - `rm` container đã unpack sẽ xoá luôn bản rootfs riêng của nó (không để rác); rootfs của image dùng
   chung thì không bị xoá.

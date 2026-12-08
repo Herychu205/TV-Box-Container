@@ -346,6 +346,37 @@ JSON
         bad "menu pty ship pack" "rc=$rc"
     fi
 
+    # 21b. A bundle built on another architecture: unpack goes through qemu when
+    #      this machine has it, and says how to get it when it does not.
+    foreign=aarch64
+    [ "$(uname -m)" = "aarch64" ] && foreign=x86_64
+    bx="$tmp/xbundle"; mkdir -p "$bx/container/rootfs/bin"
+    printf 'rootfs=/nowhere\nimage=busybox-latest\nnet=host\nram=64M\nemulate=0\n' \
+        >"$bx/container/config"
+    printf '/bin/sh\000-i\000' >"$bx/container/argv"
+    printf 'x\n' >"$bx/container/rootfs/bin/marker"
+    ( cd "$bx/container" && tar cf ../container.tar . ) 2>/dev/null
+    sum=$(sha256sum "$bx/container.tar" | cut -c1-64)
+    sz=$(wc -c <"$bx/container.tar")
+    cat >"$bx/manifest.json" <<JSON
+{ "kind": "container", "name": "faraway", "arch": "$foreign",
+  "sha256": "$sum", "size": $sz, "created": "2026-01-01T00:00:00Z" }
+JSON
+    ( cd "$bx" && tar czf ../faraway.tar.gz manifest.json container.tar ) 2>/dev/null
+    xst="$tmp/xstate"; ximg="$tmp/ximg"; mkdir -p "$xst" "$ximg"
+    out=$(HOME="$tmp/xhome" MC_STATE_BASE="$xst" MC_IMG_BASE="$ximg" \
+          "$MC" ship --unpack "$tmp/faraway.tar.gz" 2>&1)
+    qemu_here=no
+    for q in /usr/bin/qemu-*-static /usr/local/bin/qemu-*-static; do [ -x "$q" ] && qemu_here=yes; done
+    if [ "$qemu_here" = yes ] && printf '%s' "$out" | grep -q "will run under" \
+        && grep -qs "emulate=1" "$xst"/*/config; then
+        ok "ship: a foreign bundle unpacks through qemu and records emulate=1"
+    elif [ "$qemu_here" = no ] && printf '%s' "$out" | grep -q "apt install qemu-user-static"; then
+        ok "ship: a foreign bundle without qemu says how to get it"
+    else
+        bad "ship cross-arch" "$(printf '%s' "$out" | head -2)"
+    fi
+
     # 22. Update compares against a feed we control (file://) and shows the command
     printf '{ "tag_name": "v9.9.9", "name": "fake" }\n' >"$tmp/rel.json"
     ( sleep 1; printf '8'; sleep 1.2; printf 'q'; sleep 0.5; printf 'q'; sleep 0.5 ) \
