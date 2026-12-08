@@ -208,7 +208,6 @@ int state_save_run_config(const char *dir, const struct cfg *c) {
     fprintf(f, "seccomp=%d\n", c->seccomp_mode);
     fprintf(f, "seccomp_profile=%s\n", c->seccomp_profile ? c->seccomp_profile : "");
     fprintf(f, "init=%d\n", c->init_enabled);
-    fprintf(f, "emulate=%d\n", c->emulate);
     fprintf(f, "rm=%d\n", c->rm_after);
     fprintf(f, "restart=%s\n", c->restart ? c->restart : "no");
     fprintf(f, "ram=%ld\n", c->ram);
@@ -283,7 +282,6 @@ static int load_run_config(const char *dir, struct cfg *c) {
         else if (strcmp(k, "seccomp") == 0) c->seccomp_mode = atoi(v);
         else if (strcmp(k, "seccomp_profile") == 0) c->seccomp_profile = v[0] ? v : NULL;
         else if (strcmp(k, "init") == 0) c->init_enabled = atoi(v);
-        else if (strcmp(k, "emulate") == 0) c->emulate = atoi(v);
         else if (strcmp(k, "rm") == 0) c->rm_after = atoi(v);
         else if (strcmp(k, "restart") == 0) c->restart = v;
         else if (strcmp(k, "ram") == 0) c->ram = atol(v);

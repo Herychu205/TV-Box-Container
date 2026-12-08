@@ -161,13 +161,15 @@ jobs:
         run: |
           file build/minicontainer
           size=$(stat -c '%s' build/minicontainer)
-          # A glibc-static build of this code is 600KB+; anything over 336 KiB
-          # (344064 bytes) means the wrong libc slipped in. v2.2.0 raised the
+          # A glibc-static build of this code is 600KB+; anything over the limit
+          # below means the wrong libc slipped in. v2.3.4 raised it to 360 KiB
+          # (368640) for the portable ship bundle (image manifest + delta).
+          # v2.2.0 raised the
           # ceiling from 300 KiB to 320 KiB for the interactive menu, and to
           # 336 KiB for the full-screen TUI (menu screens + forms + help pages);
           # `setup`) - still ~2x below any glibc static build.
-          if [ "$size" -gt 344064 ]; then
-            echo "minicontainer is $size bytes - expected a musl static build under 344064 (336 KiB)" >&2
+          if [ "$size" -gt 368640 ]; then
+            echo "minicontainer is $size bytes - expected a musl static build under 368640 (360 KiB)" >&2
             exit 1
           fi
 

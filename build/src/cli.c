@@ -28,7 +28,6 @@ static const struct option run_options[] = {
 	/* P3 */
 	{"rm", no_argument, NULL, 1001},
 	{"init", no_argument, NULL, 1002},
-	{"emulate", no_argument, NULL, 1003},
 	{"restart", required_argument, NULL, 1004},
 	{"memory-high", required_argument, NULL, 1005},
 	{"memory-reservation", required_argument, NULL, 1005},
@@ -237,7 +236,6 @@ void parse_args(int argc, char **argv, struct cfg *cf) {
 				break;
 			case 1001: cf->rm_after = 1; break;
 			case 1002: cf->init_enabled = 1; break;
-			case 1003: cf->emulate = 1; break;
 			case 1004:
 				if (strcmp(optarg, "no") && strcmp(optarg, "on-failure") && strcmp(optarg, "always")) {
 					fprintf(stderr, "minicontainer: --restart must be no, on-failure or always\n");
@@ -302,7 +300,7 @@ void print_run_help(const char *prog) {
         "Options: --image=NAME --name=ID --ram=64M --cpu=50\n"
         "  --net=host|isolated|bridge  -p HOST:CTR[/udp]  -v HOST:CTR[:ro]\n"
         "  --device=SRC[:DST[:rwm]]  --env K=V  -d  --restart=no|on-failure|always  --read-only\n"
-        "  --seccomp=default|strict|off|FILE  --emulate\n",
+        "  --seccomp=default|strict|off|FILE\n",
         prog, prog, prog, prog);
 }
 
@@ -321,7 +319,7 @@ void print_usage(const char *prog) {
 		"        [--net=host|isolated|bridge] [--rootfs=DIR | --image=NAME] [--hostname=NAME]\n"
 		"        [--env K=V]... [-w DIR] [--user UID[:GID]] [--device=SRC[:DST[:rwm]]]...\n"
 		"        [--mount type:src:dst[:opts]]... [-v HOST:CTR[:ro]]... [--memory-high=20M]\n"
-		"        [--cpu-weight=N] [--ulimit name=soft[:hard]]... [--init] [--emulate] [--rm]\n"
+		"        [--cpu-weight=N] [--ulimit name=soft[:hard]]... [--init] [--rm]\n"
 		"        [--restart=no|on-failure|always] [--read-only] [--seccomp=default|strict|off|FILE]\n"
 		"        [--publish HOST:CONTAINER[/udp]|-p ...] [--health-cmd CMD] CMD [ARGS...]\n"
 		"    ps [--json] | stats <id> [--json] | inspect <id> [--json] | logs [-f] [--tail=N] <id>\n"

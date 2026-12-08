@@ -106,7 +106,7 @@ The numbers in this repository were produced on:
   riscv64 248,696 / x86_64 253,136 bytes at v2.1.0 (aarch64 is 329,584 B at v2.2.0), and
   `install.sh` installs the right asset for each.
 - `build/smoke-docker.sh` (23 checks) and `build/smoke-sdk.sh` (11 checks) run without root on every
-  push; they also pass against the shipped aarch64 binary under `qemu-aarch64-static`.
+  push; they also pass against the shipped aarch64 binary on the box.
 
 At v2.2.0 `test.sh` grew from 196 to **204 cases** and `test-compat.sh` from 11 to **14**; both were
 re-measured on the box (see above). Still pending: the 24 h soak (`ITER=117000`, started

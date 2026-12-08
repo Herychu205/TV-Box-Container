@@ -11,7 +11,7 @@
  * rebuild after the last step is cheap; --no-cache forces a fresh run.
  *
  * --platform only picks the target arch: RUN for a foreign arch needs
- * binfmt_misc + qemu-user, otherwise it fails with exit 127 and a hint.
+ * the target CPU, otherwise it fails with exit 127 and a hint.
  */
 #include "common.h"
 #include <ctype.h>
@@ -595,7 +595,7 @@ int do_build(int argc, char **argv) {
                 fprintf(stderr, "minicontainer: build: RUN failed (exit %d)\n", st);
                 if (strcmp(b.arch, MC_ARCH) != 0)
                     fprintf(stderr, "minicontainer: build: image is %s, this machine is %s - needs"
-                                    " binfmt_misc + qemu-%s to run RUN steps (see P3.8)\n",
+                                    " native %s binaries to run RUN steps\n",
                             b.arch, MC_ARCH, b.arch);
                 rc = 1;
                 break;

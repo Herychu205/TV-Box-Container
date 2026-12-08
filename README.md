@@ -102,7 +102,7 @@ explicit `--base=REF`.
 | Filesystems | `-v host:container[:ro]` (files and directories), `--device SRC[:DST[:rwm]]`, `--mount bind|tmpfs|proc|devpts`, multiple OCI `mounts[]` |
 | Operations | A/B rootfs update with health gate and rollback, signed packages, zstd delta, Prometheus textfile metrics, journald events, hardware watchdog feeder |
 | Several services | one `run -d` per service on a shared bridge (name resolution via `/etc/hosts`), `service create` systemd unit |
-| Diagnostics | `check`, `check --json`, `version --json`, `--emulate` (qemu, slow) |
+| Diagnostics | `check`, `check --json`, `version --json` |
 
 ## Start in two commands
 
@@ -125,7 +125,7 @@ minicontainer run [--name=ID] [-d] [--rm] [--restart=no|on-failure|always] [--in
                  [--net=host|isolated|bridge] [-p 8080:80[/udp]] [-v SRC:DST[:ro]]
                  [--device=SRC[:DST[:rwm]]] [--env=K=V] [-w DIR] [--read-only]
                  [--seccomp=default|strict|FILE.json] [--ulimit nofile=1024]
-                 [--health-cmd=CMD] [--emulate] CMD [ARGS...]
+                 [--health-cmd=CMD] CMD [ARGS...]
 minicontainer docker run [Docker-like flags] IMAGE [CMD...]   # facade over run
 minicontainer ps|stats|logs|inspect|stop|rm|start|restart|shell|exec|cp ...
 minicontainer pull REF | pull --offline=DIR | images | load | save | rmi | gc
@@ -268,8 +268,8 @@ journald; there is no libsystemd dependency and no event is required for operati
   Images' `Entrypoint` and `Cmd` are flattened by the image loader, so an explicit command
   replaces the image argv; use `--entrypoint` + command when you need Docker's override shape.
 - Docker seccomp JSON is supported through a **name table subset**, not every syscall.
-- `--emulate` runs a foreign-arch rootfs through qemu-user; expect 4–20× slowdown and reduced
-  seccomp isolation.
+- A rootfs is tied to its CPU: a rootfs of another architecture is refused. Move a container
+  between architectures with `ship --portable` (base image + your files), or rebuild it there.
 - Hardware numbers for the S905W (p50 latency, OOM behavior, watchdog reset) are recorded in
   [progress/VERIFICATION_LOG.md](progress/VERIFICATION_LOG.md); the CI numbers below are x86_64.
 
@@ -314,7 +314,7 @@ board: **14 PASS / 0 FAIL / 0 SKIP** (adds directory `:ro`, two devices on one g
 that files created in a bind mount carry the device gid).
 
 Current box evidence (S905W, 2026-12-06, artifact `afe23800…`, v2.2.0, 321,384 B, 0 warnings):
-full matrix **203 PASS / 0 FAIL / 1 SKIP / 204** (SKIP is `P3.8 --emulate`) and the
+full matrix **205 PASS / 0 FAIL / 1 SKIP / 206** (SKIP is `P3.8` foreign rootfs) and the
 `--device`/file-bind/facade layer **14 PASS / 0 FAIL / 0 SKIP / 14**. The matrix ran *while this
 same box was also running Docker* (`portainer` + `samba` containers), and left **0 cgroups,
 0 bind mounts, 0 state dirs** behind. `run /bin/true` measured **61–68 ms** (T7 in the suite:

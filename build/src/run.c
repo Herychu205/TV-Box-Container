@@ -272,59 +272,16 @@ int do_run(struct cfg *c) {
         return EXIT_SETUP_ERROR;
 
     /* P0.1: refuse a rootfs built for another arch before touching cgroups.
-     * P3.8: --emulate opts into qemu-user instead (4-20x slower, needs
-     * qemu-<arch>-static on the host; seccomp drops to the deny-list). */
+     * Without emulation there is no honest way to run it: a rootfs holds real
+     * binaries. Say what to do instead of failing somewhere deeper. */
     if (c->rootfs) {
         char rarch[BUF_SIZE_SMALL];
         if (rootfs_elf_arch(c->rootfs, "/bin/sh", rarch, sizeof rarch) == 0 &&
             strcmp(rarch, MC_ARCH) != 0) {
-            if (!c->emulate) {
-                fprintf(stderr, "minicontainer: rootfs is %s, this machine is %s\n", rarch, MC_ARCH);
-                fprintf(stderr, "  -> use the <app>-%s-rootfs.tar.gz bundle, or: build --platform=linux-%s\n",
-                        MC_ARCH, MC_ARCH);
-                fprintf(stderr, "  -> or run with --emulate (4-20x slower)\n");
-                return EXIT_SETUP_ERROR;
-            }
-            const char *q = NULL;
-            if (strcmp(rarch, "aarch64") == 0) q = "qemu-aarch64-static";
-            else if (strcmp(rarch, "x86_64") == 0) q = "qemu-x86_64-static";
-            else if (strcmp(rarch, "armv7l") == 0) q = "qemu-arm-static";
-            else if (strcmp(rarch, "riscv64") == 0) q = "qemu-riscv64-static";
-            else if (strcmp(rarch, "i386") == 0) q = "qemu-i386-static";
-            char qpath[PATH_MAX];
-            int found = 0;
-            if (q) {
-                static const char *const dirs[] = { "/usr/bin", "/usr/local/bin", "/bin", "/usr/sbin" };
-                for (size_t i = 0; i < sizeof dirs / sizeof dirs[0]; i++) {
-                    if (fmt_path(qpath, sizeof qpath, "%s/%s", dirs[i], q) == 0 &&
-                        access(qpath, X_OK) == 0) { found = 1; break; }
-                }
-            }
-            if (!found) {
-                fprintf(stderr, "minicontainer: --emulate: rootfs is %s, cannot find %s\n",
-                        rarch, q ? q : "qemu-user-static");
-                fprintf(stderr, "  -> apt install qemu-user-static (or use an image of the right arch)\n");
-                return EXIT_SETUP_ERROR;
-            }
-            static char *eav[128];
-            static char qemu_bind[] = "/dev/.mc-qemu";
-            c->base_cmd = c->cmd;      /* saved for `start` replay */
-            int n = 0;
-            eav[n++] = qemu_bind;
-            eav[n++] = "-L";
-            eav[n++] = "/";
-            for (char **a = c->cmd; a && *a && n < 127; a++) eav[n++] = *a;
-            eav[n] = NULL;
-            c->cmd = eav;
-            if (fmt_path(c->emulate_arch, sizeof c->emulate_arch, "%s", qpath) < 0) {
-                fprintf(stderr, "minicontainer: --emulate: qemu path too long\n");
-                return EXIT_SETUP_ERROR;
-            }
-            if (c->seccomp_mode == 1 || c->seccomp_mode == SECCOMP_MODE_PROFILE) {
-                fprintf(stderr, "minicontainer: --emulate: relaxing seccomp to a deny-list (qemu needs more syscalls)\n");
-                c->seccomp_mode = 0;
-            }
-            fprintf(stderr, "minicontainer: --emulate: %s via %s (4-20x slower)\n", rarch, qpath);
+            fprintf(stderr, "minicontainer: this rootfs is %s, this machine is %s\n", rarch, MC_ARCH);
+            fprintf(stderr, "  -> ship it as a portable bundle (ship --portable) or build it here:\n");
+            fprintf(stderr, "     minicontainer build --platform=linux-%s ...\n", MC_ARCH);
+            return EXIT_SETUP_ERROR;
         }
     }
 

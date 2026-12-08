@@ -617,7 +617,7 @@ printf '{"defaultAction":"SCMP_ACT_ALLOW","syscalls":[{"names":["mount"],"action
 t "P3.6 seccomp JSON rejects mount" $MC run --rootfs $BR --seccomp=$SJ /bin/sh -c '! mount -t proc proc /tmp/m 2>/dev/null'
 t "P3.6 seccomp JSON allows another syscall" sh -c "$MC run --rootfs $BR --seccomp=$SJ /bin/sh -c 'echo sjson' | grep -qx sjson"
 rm -f $SJ
-skip "P3.8 --emulate (needs qemu-user-static + a rootfs of another arch)"
+skip "P3.8 foreign rootfs is refused (emulation is not part of this build)"
 # The A/B update CLI and the compose subset were removed in 2.2.0; only the
 # watchdog and metrics checks below remain from P4.
 UP=/tmp/mcupd$$; rm -rf $UP; mkdir -p $UP

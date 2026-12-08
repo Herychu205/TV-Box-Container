@@ -5,7 +5,7 @@
 > Trạng thái: **v2.1.0 đã tag + release** (2026-12-05). Working tree đang có **v2.2.0 chưa commit, chưa tag**:
 > `--device`, bind file, `:ro` qua `mount_setattr`, `docker run` facade.
 > **Đã đo trên box S905W với v2.2.0 (2026-12-06):** `test.sh` **203 PASS / 0 FAIL / 1 SKIP / 204**
-> (SKIP `P3.8 --emulate`), `test-compat.sh` **14/0/0**, `run /bin/true` **58–68 ms**
+> (SKIP `P3.8` foreign rootfs), `test-compat.sh` **14/0/0**, `run /bin/true` **58–68 ms**
 > (`docker run` cùng board: 1770 ms), chạy được khi Docker + 2 container của nó đang bật, không để rác.
 > Soak 24 h `ITER=117000` đang chạy, log `/root/soak-220.log`, dòng live ở `progress/SOAK_LIVE.md`.
 > `smoke-docker.sh` 23 check + `smoke-sdk.sh` 11 check không cần root, chạy trên CI.

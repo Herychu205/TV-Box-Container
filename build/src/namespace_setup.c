@@ -713,8 +713,6 @@ void namespace_child_setup(struct cfg *c, int detach) {
 
     namespace_setup_rootfs(c->rootfs, c->read_only, c->hostname);
     namespace_setup_dev(c->rootfs);
-    /* P3.8: bind a static qemu into /dev before chroot when --emulate. */
-    namespace_setup_emulator(c);
     /* P3.6: a host-side profile path is unreachable after chroot. */
     if (c->seccomp_mode == SECCOMP_MODE_PROFILE && c->seccomp_profile) {
         char dst[PATH_MAX + BUF_SIZE_SMALL];
@@ -869,20 +867,3 @@ void namespace_setup_hosts(const char *net) {
         fprintf(stderr, "minicontainer: cannot install /etc/hosts: %s\n", strerror(errno));
 }
 
-/* P3.8: --emulate. do_run picks the qemu binary and stores its host path in
- * emulate_arch; bind it into the container dev tmpfs before chroot. */
-void namespace_setup_emulator(const struct cfg *c) {
-    if (!c->emulate_arch[0]) return;
-    char dst[PATH_MAX + BUF_SIZE_SMALL];
-    if (path_join(dst, sizeof dst, c->rootfs, "dev/.mc-qemu") < 0) return;
-    int fd = open(dst, O_WRONLY | O_CREAT | O_TRUNC | O_NOFOLLOW, 0755);
-    if (fd < 0) {
-        fprintf(stderr, "minicontainer: --emulate: cannot create %s: %s\n", dst, strerror(errno));
-        die("--emulate");
-    }
-    close(fd);
-    if (mount(c->emulate_arch, dst, NULL, MS_BIND, NULL) < 0) {
-        fprintf(stderr, "minicontainer: --emulate: bind %s: %s\n", c->emulate_arch, strerror(errno));
-        die("--emulate");
-    }
-}

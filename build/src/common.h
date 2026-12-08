@@ -133,7 +133,6 @@ struct cfg {
     /* P3 */
     int rm_after;        /* --rm: drop state when the container exits */
     int init_enabled;    /* --init: PID 1 reaper for apps that do not reap */
-    int emulate;         /* --emulate: run a foreign-arch rootfs through qemu */
     const char *restart; /* --restart=no|on-failure|always */
     long memory_high;    /* --memory-high: soft limit (memory.high) */
     long cpu_weight;     /* --cpu-weight: 1..10000 (cpu.weight) */
@@ -141,10 +140,9 @@ struct cfg {
     int nulimits;
     char **orig_argv;    /* untouched argv, saved so `start` can replay it */
     int orig_argc;
-    char emulate_arch[BUF_SIZE_SMALL]; /* filled by do_run when --emulate */
     const char *seccomp_profile; /* --seccomp=FILE.json (OCI seccomp profile) */
     int reuse_state;     /* start: reuse the existing state dir of a stopped container */
-    char **base_cmd;     /* original argv when --emulate wraps it with qemu */
+    char **base_cmd;     /* original argv kept for `start` replay */
 };
 
 #define SECCOMP_MODE_PROFILE 3
@@ -340,6 +338,5 @@ int namespace_remount_ro(const char *rootfs);
 void namespace_install_seccomp(int seccomp_mode, const char *profile);
 void namespace_child_setup(struct cfg *c, int detach);
 void namespace_setup_hosts(const char *net);
-void namespace_setup_emulator(const struct cfg *c);
 int namespace_prepare_filesystem(struct cfg *c);
 int seccomp_install_profile(const char *path);

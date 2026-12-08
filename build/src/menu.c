@@ -1203,7 +1203,7 @@ static void ui_container_details(const char *id, struct ui_cfg *c) {
     char cfgp[PATH_MAX];
     snprintf(cfgp, sizeof cfgp, "%s/config", dir);
     char v_image[PATH_MAX + 16] = "", v_net[16] = "", v_ram[32] = "", v_cpu[32] = "", v_pids[32] = "",
-         v_restart[16] = "", v_host[64] = "", v_ip[32] = "", v_pid[32] = "", v_state[16] = "", v_emu[8] = "",
+         v_restart[16] = "", v_host[64] = "", v_ip[32] = "", v_pid[32] = "", v_state[16] = "",
          v_root[PATH_MAX] = "";
     FILE *f = fopen(cfgp, "r");
     if (f) {
@@ -1227,7 +1227,6 @@ static void ui_container_details(const char *id, struct ui_cfg *c) {
             }
             else if (!strcmp(line, "pids")) snprintf(v_pids, sizeof v_pids, "%s", v[0] ? v : "unlimited");
             else if (!strcmp(line, "restart")) snprintf(v_restart, sizeof v_restart, "%s", v);
-            else if (!strcmp(line, "emulate")) snprintf(v_emu, sizeof v_emu, "%s", v);
             else if (!strcmp(line, "hostname")) snprintf(v_host, sizeof v_host, "%s", v);
             else if (!strcmp(line, "rootfs")) snprintf(v_root, sizeof v_root, "%s", v);
         }
@@ -1265,12 +1264,10 @@ static void ui_container_details(const char *id, struct ui_cfg *c) {
         { "pids", v_pids, 0, 4, NULL, 0, 0, 0, 0 },
         { "restart", v_restart, 0, 4, NULL, 0, 0, 0, 0 },
         { "hostname", v_host, 0, 4, NULL, 0, 0, 0, 0 },
-        { "emulated", v_emu[0] && strcmp(v_emu, "0") ? (char *)"yes - through qemu, it is slower"
-                                                     : (char *)"no, the machine's own CPU", 0, 4, NULL, 0, 0, 0, 0 },
     };
     char status[64];
     ui_status(status, sizeof status);
-    if (ui_form_keys(id, fields, 12, "Actions",
+    if (ui_form_keys(id, fields, 11, "Actions",
                      "read-only view of the saved config; Actions opens the operations", status,
                      "up/down - move    enter - Actions    esc - back", 0) < 0)
         return;

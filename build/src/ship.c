@@ -313,49 +313,6 @@ static int ship_cp(const char *src, const char *dst) {
     return run_wait(cp);
 }
 
-/* A static qemu-user for '<arch>', or NULL. Keep the names in step with run.c. */
-static int ship_qemu_for(const char *arch, char *out, size_t n) {
-    const char *q = NULL;
-    if (strcmp(arch, "aarch64") == 0) q = "qemu-aarch64-static";
-    else if (strcmp(arch, "x86_64") == 0) q = "qemu-x86_64-static";
-    else if (strcmp(arch, "armv7l") == 0) q = "qemu-arm-static";
-    else if (strcmp(arch, "riscv64") == 0) q = "qemu-riscv64-static";
-    else if (strcmp(arch, "i386") == 0) q = "qemu-i386-static";
-    if (!q) return -1;
-    static const char *const dirs[] = { "/usr/bin", "/usr/local/bin", "/bin", "/usr/sbin" };
-    for (size_t i = 0; i < sizeof dirs / sizeof dirs[0]; i++) {
-        char p[PATH_MAX];
-        if (fmt_path(p, sizeof p, "%s/%s", dirs[i], q) == 0 && access(p, X_OK) == 0) {
-            snprintf(out, n, "%s", p);
-            return 0;
-        }
-    }
-    return -1;
-}
-
-/* Rewrite one key in a saved config, keeping the rest as it is. */
-static int ship_cfg_set(const char *path, const char *key, const char *val) {
-    char tmp[PATH_MAX];
-    if (fmt_path(tmp, sizeof tmp, "%s.tmp", path) < 0) return -1;
-    FILE *in = fopen(path, "r"), *out = fopen(tmp, "w");
-    if (!in || !out) { if (in) fclose(in); if (out) fclose(out); return -1; }
-    size_t kl = strlen(key);
-    char line[BUF_SIZE_MEDIUM];
-    int done = 0;
-    while (fgets(line, sizeof line, in)) {
-        if (strncmp(line, key, kl) == 0 && line[kl] == '=') {
-            fprintf(out, "%s=%s\n", key, val);
-            done = 1;
-        } else {
-            fputs(line, out);
-        }
-    }
-    if (!done) fprintf(out, "%s=%s\n", key, val);
-    fclose(in);
-    if (fclose(out) != 0) return -1;
-    return rename(tmp, path);
-}
-
 static int ship_mkdirs(const char *dir) {
     char *const mk[] = { "/usr/bin/mkdir", "-p", (char *)dir, NULL };
     return run_wait(mk);
@@ -873,12 +830,6 @@ int do_ship_unpack(const char *bundle) {
                 return 1;
             }
         }
-        /* native again: the base is this machine's own build */
-        {
-            char cfgp[PATH_MAX];
-            fmt_path(cfgp, sizeof cfgp, "%s/config", cdir);
-            ship_cfg_set(cfgp, "emulate", "0");
-        }
         {   /* Hand the shared install path a complete container.tar: it checks the
              * hash, extracts it, then moves rootfs/ into place. */
             char *const r2[] = { "/usr/bin/rm", "-rf", delta, NULL };
@@ -903,28 +854,20 @@ int do_ship_unpack(const char *bundle) {
         run_wait(r);
         return do_import(bundle, NULL);         /* an image bundle */
     }
-    char qemu[PATH_MAX] = "";
-    int emulated = 0;
     if (m.arch[0] && strcmp(m.arch, MC_ARCH) != 0) {
-        /* A rootfs holds real binaries of its own architecture. The bundle does
-         * not get bigger: the machine needs one static interpreter, and the
-         * container then runs through it. */
-        if (ship_qemu_for(m.arch, qemu, sizeof qemu) == 0) {
-            emulated = 1;
-            printf("unpack: this is a %s container and this machine is %s.\n"
-                   "        It will run under %s (4-20x slower, same files).\n",
-                   m.arch, MC_ARCH, qemu);
-        } else {
-            fprintf(stderr,
-                    "minicontainer: unpack: this bundle is a %s container, this machine is %s,\n"
-                    "  and no qemu for %s is installed here.\n"
-                    "  Install it once, then unpack again:   apt install qemu-user-static\n"
-                    "  (or use an image bundle: minicontainer export/import)\n",
-                    m.arch, MC_ARCH, m.arch);
-            char *const r[] = { "/usr/bin/rm", "-rf", stage, NULL };
-            run_wait(r);
-            return 1;
-        }
+        /* A rootfs holds binaries of one architecture, and we do not emulate.
+         * The portable bundle carries the base image + your files instead, so the
+         * other machine builds it for its own CPU. */
+        fprintf(stderr,
+                "minicontainer: unpack: this bundle is a %s container, this machine is %s.\n"
+                "  A whole rootfs cannot move between architectures. Ask for a portable\n"
+                "  bundle instead:\n"
+                "     minicontainer ship --container <id> --portable -o <file>\n"
+                "  (that one carries the base image name plus your own files)\n",
+                m.arch, MC_ARCH);
+        char *const r[] = { "/usr/bin/rm", "-rf", stage, NULL };
+        run_wait(r);
+        return 1;
     }
     if (!valid_name(m.name) || !m.sha[0]) {
         fprintf(stderr, "minicontainer: unpack: manifest missing name/sha256\n");
@@ -1010,8 +953,7 @@ int do_ship_unpack(const char *bundle) {
     fmt_path(dstargv, sizeof dstargv, "%s/argv", dststate);
     fmt_path(dstptr, sizeof dstptr, "%s/rootfs", dststate);
     if (!ok || ship_mkdirs(dststate) != 0 || ship_cp(srcfg, dstcfg) != 0 ||
-        ship_cp(srcargv, dstargv) != 0 || ship_rewrite_rootfs(dstcfg, dstroot) != 0 ||
-        (emulated && ship_cfg_set(dstcfg, "emulate", "1") != 0)) {
+        ship_cp(srcargv, dstargv) != 0 || ship_rewrite_rootfs(dstcfg, dstroot) != 0) {
         fprintf(stderr, "minicontainer: unpack: cannot install the container\n");
         char *const r1[] = { "/usr/bin/rm", "-rf", dstparent, NULL };
         run_wait(r1);

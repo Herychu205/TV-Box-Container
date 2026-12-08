@@ -346,13 +346,12 @@ JSON
         bad "menu pty ship pack" "rc=$rc"
     fi
 
-    # 21b. A bundle built on another architecture: unpack goes through qemu when
-    #      this machine has it, and says how to get it when it does not.
+    # 21b. A whole-rootfs bundle from another architecture is refused, and the
+    #      message names the portable bundle (no emulation in this build).
     foreign=aarch64
     [ "$(uname -m)" = "aarch64" ] && foreign=x86_64
     bx="$tmp/xbundle"; mkdir -p "$bx/container/rootfs/bin"
-    printf 'rootfs=/nowhere\nimage=busybox-latest\nnet=host\nram=64M\nemulate=0\n' \
-        >"$bx/container/config"
+    printf 'rootfs=/nowhere\nimage=busybox-latest\nnet=host\n' >"$bx/container/config"
     printf '/bin/sh\000-i\000' >"$bx/container/argv"
     printf 'x\n' >"$bx/container/rootfs/bin/marker"
     ( cd "$bx/container" && tar cf ../container.tar . ) 2>/dev/null
@@ -363,16 +362,11 @@ JSON
   "sha256": "$sum", "size": $sz, "created": "2026-01-01T00:00:00Z" }
 JSON
     ( cd "$bx" && tar czf ../faraway.tar.gz manifest.json container.tar ) 2>/dev/null
-    xst="$tmp/xstate"; ximg="$tmp/ximg"; mkdir -p "$xst" "$ximg"
-    out=$(HOME="$tmp/xhome" MC_STATE_BASE="$xst" MC_IMG_BASE="$ximg" \
+    out=$(HOME="$tmp/xhome" MC_STATE_BASE="$tmp/xstate" MC_IMG_BASE="$tmp/ximg" \
           "$MC" ship --unpack "$tmp/faraway.tar.gz" 2>&1)
-    qemu_here=no
-    for q in /usr/bin/qemu-*-static /usr/local/bin/qemu-*-static; do [ -x "$q" ] && qemu_here=yes; done
-    if [ "$qemu_here" = yes ] && printf '%s' "$out" | grep -q "will run under" \
-        && grep -qs "emulate=1" "$xst"/*/config; then
-        ok "ship: a foreign bundle unpacks through qemu and records emulate=1"
-    elif [ "$qemu_here" = no ] && printf '%s' "$out" | grep -q "apt install qemu-user-static"; then
-        ok "ship: a foreign bundle without qemu says how to get it"
+    if printf '%s' "$out" | grep -q "cannot move between architectures" \
+        && printf '%s' "$out" | grep -q -- "--portable"; then
+        ok "ship: a foreign whole-rootfs bundle is refused and points at --portable"
     else
         bad "ship cross-arch" "$(printf '%s' "$out" | head -2)"
     fi

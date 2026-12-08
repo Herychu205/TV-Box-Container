@@ -36,20 +36,18 @@ Menu nói chuyện như một sản phẩm, không như một terminal: bỏ h�
 - `ship --inspect` nói rõ `portable container (base image + your files)` + tên base.
 - Menu Ship có thêm mục **"Pack it for any machine (base image + only my files)"**.
 
-### One bundle, any machine (through qemu)
+### One bundle, any machine, without emulation
 
-- `ship --unpack` trên máy **khác kiến trúc** giờ không từ chối ngay: nó tìm `qemu-<arch>-static`
-  (aarch64/x86_64/armv7l/riscv64/i386). Có → unpack bình thường, ghi `emulate=1` vào config của
-  container và in `It will run under /usr/bin/qemu-aarch64-static (4-20x slower, same files)`.
-  Không có → báo đúng một dòng: `apt install qemu-user-static`.
-- Bundle **không to thêm một byte** (manifest đã có `arch`); máy đích cần một gói hệ thống một lần
-  (~vài MB) là chạy được. Đây đúng là cách Docker chạy `--platform` khác kiến trúc.
-- Màn chi tiết container có thêm dòng `emulated`: `yes - through qemu, it is slower` / `no, the
-  machine's own CPU`.
-- Đo trên laptop x86_64 với bundle aarch64 thật: `unpack` → `emulate=1` + rootfs đầy đủ; chạy
-  `qemu-aarch64-static` trên chính rootfs đó → `EMU-OK`. Chưa đo được một lần **start** đầy đủ
-  trong runtime cho container emulated (laptop không có root, box chỉ có aarch64): phần này cần
-  một lần chạy `MC_STATE_BASE=... sudo minicontainer start <id>` trên máy có root.
+- **QEMU/emulation đã bị xoá hẳn** khỏi binary: không `--emulate`, không bind `qemu-*-static`, không
+  dòng `emulated` trong màn chi tiết, `unpack` một rootfs khác kiến trúc thì từ chối và chỉ sang
+  `--portable`. Lý do: máy nhúng không giả lập được, và một rootfs vốn gắn với CPU của nó.
+- Thay vào đó là **`ship --portable`**: bundle = **tên image gốc + `delta.list` + chỉ những file đã
+  thêm/sửa**. Máy đích lấy image gốc cho **CPU của nó** (store có sẵn hoặc `pull` một lần) rồi áp
+  delta → chạy native, không chọn arch.
+- Đo trên box với container có 20 KB file riêng: **42 418 B** (bundle đầy đủ: 3 850 238 B); container
+  không có file riêng: **1 068 B**.
+- Mỗi image ghi `manifest` (path + hash + mode/uid/gid + mtime) ngay lúc pull/build; `delta.c` thêm
+  `mc_manifest_save/load`, bỏ qua filesystem mount trong rootfs và các đường dẫn runtime tự tạo.
 
 ### Verified
 

@@ -425,11 +425,11 @@ Lệnh: `minicontainer ship --container ID --portable -o FILE.tar.gz`.
 - Unpack → container được cài thành **STOPPED** với tên mới nếu trùng (`app` → `app-1`), rootfs riêng
   ở `/var/lib/minicontainer/containers/<name>/rootfs`; in ra lệnh `minicontainer start <name>`.
   Bind mount (`-v`) không nằm trong bundle — đường dẫn host đó phải tồn tại ở máy đích (menu in cảnh báo).
-- **Khác kiến trúc vẫn chạy được** nếu máy đích có `qemu-user-static` (một gói hệ thống, cài một lần:
-  `apt install qemu-user-static`). Unpack sẽ tự tìm `qemu-<arch>-static`, ghi `emulate=1` vào config
-  và in `It will run under … (4-20x slower, same files)`; màn chi tiết container hiện dòng `emulated`.
-  Bundle **không to thêm** — đúng cách Docker chạy `--platform` khác arch. Không có qemu thì unpack từ
-  chối kèm đúng lệnh cài. Muốn nhanh bằng CPU thật thì dùng image bundle (`export`/`import`) cho arch đó.
+- **Khác kiến trúc: dùng bundle portable, không giả lập.** `minicontainer ship --container ID
+  --portable -o FILE.tar.gz` chỉ mang **tên image gốc + những file bạn đã thêm/sửa** (`delta.list`).
+  Máy đích tự lấy image đó **cho CPU của nó** (đã có trong store, hoặc `pull` một lần) rồi áp delta →
+  chạy native. Đo thật: 20 KB file riêng → bundle **42 KB** thay vì 3,85 MB; container không có file
+  riêng → **~1 KB**. Bundle đầy đủ (mục 1) thì chỉ đi được giữa hai máy cùng kiến trúc.
 - sha256 của `container.tar` được kiểm khi unpack; file bị cắt/sửa bị từ chối.
 - `rm` container đã unpack sẽ xoá luôn bản rootfs riêng của nó (không để rác); rootfs của image dùng
   chung thì không bị xoá.
