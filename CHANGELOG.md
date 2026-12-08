@@ -20,7 +20,7 @@ Menu nói chuyện như một sản phẩm, không như một terminal: bỏ h�
   "Somewhere else - type a path" cho file chép tay từ máy khác; kết quả là một trang ngắn
   (`unpacked: app-2 (stopped)`, `start: minicontainer start app-2`).
 
-### One bundle, any machine, no emulation: `ship --portable`
+### One bundle, any machine, no emulation: `ship`
 
 - Bundle mới `kind: portable` = **tên image gốc + đúng những file container đã thêm/sửa/xoá**
   (`delta.list`), không mang cả rootfs. Máy đích tự lấy image gốc **cho CPU của nó** (store có sẵn,

@@ -273,7 +273,7 @@ journald; there is no libsystemd dependency and no event is required for operati
 
 - **Linux only**, **root required**, **cgroup v2 only** (no cgroup v1 fallback).
 - **No emulation**: a rootfs runs only on its own CPU. A foreign whole-rootfs bundle is refused; use
-  `ship --portable` (native rebuild on the target) or `export --arch` (self-contained, offline).
+  `ship --arch=<cpu>` (one ready rootfs per CPU inside the file) or, for images, `export --arch`.
 - Root switch uses **`chroot`**, not `pivot_root` (pivot_root returns `EPERM` under this kernel's
   user namespace).
 - `--net=bridge` has **no DNS resolver**; containers reach each other by name through
@@ -298,7 +298,7 @@ journald; there is no libsystemd dependency and no event is required for operati
   replaces the image argv; use `--entrypoint` + command when you need Docker's override shape.
 - Docker seccomp JSON is supported through a **name table subset**, not every syscall.
 - A rootfs is tied to its CPU: a rootfs of another architecture is refused. Move a container
-  between architectures with `ship --portable` (base image + your files), or rebuild it there.
+  between architectures with `ship --arch=<cpu1>,<cpu2>` - each variant carries its own base.
 - Hardware numbers for the S905W (p50 latency, OOM behavior, watchdog reset) are recorded in
   [progress/VERIFICATION_LOG.md](progress/VERIFICATION_LOG.md); the CI numbers below are x86_64.
 

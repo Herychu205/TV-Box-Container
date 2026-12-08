@@ -416,7 +416,7 @@ cần Docker ở máy đích.
 + `delta.list` và đúng những file bạn đã thêm/sửa. Máy đích tự lấy image đó cho CPU của nó (đã có
 trong store, hoặc `pull` một lần) rồi áp delta — chạy native. Đo thật: container có 20 KB file riêng →
 bundle **42 KB** thay vì 3,85 MB; container không có file riêng → **~1 KB**.
-Lệnh: `minicontainer ship --container ID --portable -o FILE.tar.gz`.
+Lệnh: `minicontainer ship --container ID --arch=aarch64,x86_64 -o FILE.tar.gz`.
 
 - Pack → chọn container trong danh sách (kèm trạng thái), rồi **chỉ đặt tên**; đuôi `.tar.gz` và thư
   mục (`~/ship/`) là của công cụ. Xong hiện `saved as /root/ship/<ten>.tar.gz`, dung lượng, sha256. Bên trong: `manifest.json` (kind/name/arch/size/sha256/created) +
