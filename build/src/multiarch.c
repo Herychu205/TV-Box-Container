@@ -269,6 +269,18 @@ static int target_base(const char *ref, const char *target, const char *store,
         fprintf(stderr, "export: base '%s' on this machine is %s, need %s\n",
                 ref, larch, target);
 
+    /* A container records its image by store name ("alpine-3.19"); the registry
+     * needs the ref it was pulled as ("alpine:3.19"), kept as tag= in the meta.
+     * Without this, "alpine-3.19" was sent as library/alpine-3.19 -> HTTP 401. */
+    char pull_ref[BUF_SIZE_MEDIUM];
+    snprintf(pull_ref, sizeof pull_ref, "%s", ref);
+    {
+        char tag[BUF_SIZE_MEDIUM];
+        if (meta_get(ldir, "tag", tag, sizeof tag) == 0 && (strchr(tag, ':') || strchr(tag, '/')))
+            snprintf(pull_ref, sizeof pull_ref, "%s", tag);
+    }
+    ref = pull_ref;
+
     int registry = strchr(ref, ':') || strchr(ref, '/') || strchr(ref, '.');
     if (!registry) {
         fprintf(stderr, "export: base '%s' has no %s variant (this machine is %s); "
@@ -291,8 +303,8 @@ static int target_base(const char *ref, const char *target, const char *store,
     else unsetenv("MC_IMG_BASE");
     if (prc != 0) {
         fprintf(stderr, "export: cannot download the %s variant of base '%s' (this machine is %s); "
-                "check the network, or pull --platform=linux/%s\n",
-                target, ref, MC_ARCH, target);
+                "check the network and try again\n",
+                target, ref, MC_ARCH);
         return -1;
     }
 

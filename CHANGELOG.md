@@ -30,6 +30,14 @@ Không đổi flag hay hành vi cũ của `run`; chỉ thêm thông báo và đ�
   toolchain được chọn. `make clean` không còn xoá `src/seccomp_strict_<arch>.c` (file có trong git,
   trước đây clean xong là cây git bị bẩn).
 - `install.sh` in 3 bước tiếp theo sau khi cài.
+- **`ship` (3 lỗi tìm ra khi chạy thật trên WSL2):**
+  - Bundle chứa mọi file **hai lần**: tar của từng biến thể được ghi *bên trong* thư mục đang được
+    tar (`archive cannot contain itself`), và thư mục `rootfs/` vẫn nằm cạnh tar khi đóng gói file
+    cuối. Nay tar ghi ra ngoài rồi chỉ giữ tar trong `v-<arch>/`.
+  - `ship --arch=<cpu khác>` tải base bằng **tên trong store** (`alpine-3.19` →
+    `library/alpine-3.19:latest`, HTTP 401). Nay dùng ref gốc lưu ở `tag=` trong meta (`alpine:3.19`).
+  - Biến `acmd` chưa được gán nên `cp` báo `cannot create regular file ''` và file `cmd` không theo
+    container. Bỏ gợi ý `pull --platform=… <image>` (nó sẽ ghi đè image native cùng tên trong store).
 - Tài liệu: README viết lại (cài → 3 lệnh đầu tiên → bảng lệnh thường dùng → bảng lỗi thường gặp),
   sửa thông tin cũ (compose/A-B update đã bỏ, phiên bản, kích thước). Tài liệu nội bộ chuyển vào
   `docs/` (`PLAN*.md`, `TASK.md`, `FINAL.md`, `REF_MANUAL.md`, `REPRODUCIBLE.md`), mọi link đã sửa;

@@ -593,8 +593,12 @@ int do_ship_container(const char *id, const char *out, const char *archlist) {
     for (int ai = 0; ai < na; ai++) {
         char base[PATH_MAX];
         if (mc_base_for_arch(image, archs[ai], base, sizeof base) != 0) {
+            /* No `pull --platform=... <image>` hint here: that would put the other
+             * CPU's image into this machine's store under the same name and replace
+             * the native one. The base is fetched into /var/tmp/mc-base-<cpu>;
+             * running ship again resumes that download. */
             printf("ship: skipping %s - no '%s' base for that CPU here\n", archs[ai], image);
-            printf("      (minicontainer pull --platform=linux/%s %s)\n", archs[ai], image);
+            printf("      (it is downloaded once from the registry: check the network and run ship again)\n");
             continue;
         }
         char adir[PATH_MAX], aroot[PATH_MAX], acfg[PATH_MAX], aargv[PATH_MAX], acmd[PATH_MAX];
@@ -602,6 +606,7 @@ int do_ship_container(const char *id, const char *out, const char *archlist) {
         fmt_path(aroot, sizeof aroot, "%s/rootfs", adir);
         fmt_path(acfg, sizeof acfg, "%s/config", adir);
         fmt_path(aargv, sizeof aargv, "%s/argv", adir);
+        fmt_path(acmd, sizeof acmd, "%s/cmd", adir);   /* was left uninitialised: cp to '' */
         if (ship_mkdirs(adir) != 0 || ship_cp(cfg, acfg) != 0) {
             fprintf(stderr, "minicontainer: ship: cannot stage %s\n", archs[ai]);
             continue;
@@ -650,13 +655,23 @@ int do_ship_container(const char *id, const char *out, const char *archlist) {
             printf("ship: skipping %s (see above)\n", archs[ai]);
             continue;
         }
-        char ctar[PATH_MAX];
+        /* Archive v-<arch>/ into a file *outside* it, then keep only that tar
+         * in v-<arch>/. Writing the tar inside the directory being archived made
+         * tar warn "archive cannot contain itself", and the unpacked rootfs/ was
+         * left next to the tar, so the bundle carried every file twice. */
+        char ctar[PATH_MAX], ttmp[PATH_MAX];
         fmt_path(ctar, sizeof ctar, "%s/container-%s.tar", adir, archs[ai]);
+        fmt_path(ttmp, sizeof ttmp, "%s/.container-%s.tar", stage, archs[ai]);
         {
-            char *const tav[] = { "/usr/bin/tar", "-cf", ctar, "-C", adir,
+            char *const tav[] = { "/usr/bin/tar", "-cf", ttmp, "-C", adir,
                                   "--numeric-owner", "--xattrs", "--xattrs-include=*", ".", NULL };
             if (run_wait(tav) != 0) {
                 fprintf(stderr, "minicontainer: ship: cannot archive %s\n", archs[ai]);
+                continue;
+            }
+            char *const rmv[] = { "/usr/bin/rm", "-rf", adir, NULL };
+            if (run_wait(rmv) != 0 || ship_mkdirs(adir) != 0 || rename(ttmp, ctar) != 0) {
+                fprintf(stderr, "minicontainer: ship: cannot stage %s\n", archs[ai]);
                 continue;
             }
         }
