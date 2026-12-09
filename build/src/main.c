@@ -15,6 +15,96 @@ static int print_version(int json) {
     return 0;
 }
 
+/* Every subcommand and its one-line synopsis. Used for "did you mean" on a typo
+ * and for a short usage line when a known command is missing its arguments, so
+ * neither falls through to `run` and fails with "--rootfs must contain /bin/sh". */
+static const struct { const char *name, *syn; } commands[] = {
+    { "run",      "run [options] --image=NAME [command...]   (see: help run)" },
+    { "ps",       "ps [--json]" },
+    { "stats",    "stats <id> [--json]" },
+    { "logs",     "logs [-f] [--tail=N] <id>" },
+    { "inspect",  "inspect <id> [--json]" },
+    { "stop",     "stop [--timeout N] <id>..." },
+    { "rm",       "rm [-f] <id>..." },
+    { "start",    "start [--no-enter] <id>..." },
+    { "restart",  "restart <id>..." },
+    { "shell",    "shell <id> [command...]   go inside; exit keeps it running" },
+    { "enter",    "enter <id> [command...]   same as shell" },
+    { "exec",     "exec <id> [command...]" },
+    { "cp",       "cp <id>:<path> <path>  |  cp <path> <id>:<path>" },
+    { "pull",     "pull <image>[:tag]  |  pull <profile> [--url=BASE] [--dest=DIR] [--sha256=SUM]" },
+    { "images",   "images [--json]" },
+    { "build",    "build -t NAME[:TAG] [-f Dockerfile] CONTEXT" },
+    { "load",     "load <file.tar> [--tag=NAME]" },
+    { "save",     "save <name> -o <file.tar>" },
+    { "rmi",      "rmi <name>" },
+    { "gc",       "gc [--dry-run] [--all]" },
+    { "init",     "init <dir> [--pip=PKG]... [--base=IMAGE]" },
+    { "export",   "export [--arch=ARCH] <image> -o <bundle>" },
+    { "import",   "import <bundle> [--verify=PUBKEY]" },
+    { "ship",     "ship --container <id> -o <file>  |  ship --unpack <file>  |  ship --inspect <file>" },
+    { "docker",   "docker run [Docker flags] IMAGE [command...]" },
+    { "service",  "service create <name> <cmd>...  |  service gc" },
+    { "metrics",  "metrics [--stdout] [--dir=DIR]" },
+    { "watchdog", "watchdog [--pid=PID] [--timeout=30] [--device=PATH]" },
+    { "oci-run",  "oci-run <bundle>" },
+    { "sdk",      "sdk init <dir>  |  sdk pack <dir> [-o OUT] [--force]" },
+    { "menu",     "menu        full-screen menu" },
+    { "wizard",   "wizard      step-by-step questions" },
+    { "setup",    "setup [-y]  check the machine and get a first image" },
+    { "check",    "check [--json]" },
+    { "version",  "version [--json]" },
+    { "help",     "help [command]" },
+};
+#define NCOMMANDS (int)(sizeof commands / sizeof commands[0])
+
+static int find_command(const char *s) {
+    for (int i = 0; i < NCOMMANDS; i++)
+        if (strcmp(commands[i].name, s) == 0) return i;
+    return -1;
+}
+
+/* Optimal string alignment distance: a swap of two letters ("sotp") costs 1. */
+static int edit_distance(const char *a, const char *b) {
+    int la = (int)strlen(a), lb = (int)strlen(b);
+    if (la > 32 || lb > 32) return 99;
+    int d[33][33];
+    for (int i = 0; i <= la; i++) d[i][0] = i;
+    for (int j = 0; j <= lb; j++) d[0][j] = j;
+    for (int i = 1; i <= la; i++)
+        for (int j = 1; j <= lb; j++) {
+            int cost = a[i - 1] != b[j - 1];
+            int v = d[i - 1][j] + 1;
+            if (d[i][j - 1] + 1 < v) v = d[i][j - 1] + 1;
+            if (d[i - 1][j - 1] + cost < v) v = d[i - 1][j - 1] + cost;
+            if (i > 1 && j > 1 && a[i - 1] == b[j - 2] && a[i - 2] == b[j - 1] && d[i - 2][j - 2] + 1 < v)
+                v = d[i - 2][j - 2] + 1;
+            d[i][j] = v;
+        }
+    return d[la][lb];
+}
+
+static int unknown_command(const char *prog, const char *s) {
+    fprintf(stderr, "minicontainer: unknown command '%s'\n", s);
+    int best = -1, bd = 99;
+    for (int i = 0; i < NCOMMANDS; i++) {
+        int dd = edit_distance(s, commands[i].name);
+        if (dd < bd) { bd = dd; best = i; }
+    }
+    size_t len = strlen(s);
+    int limit = len <= 3 ? 1 : 2;
+    if (best >= 0 && bd <= limit)
+        fprintf(stderr, "  did you mean:  %s %s\n", prog, commands[best].syn);
+    fprintf(stderr, "  all commands:  %s --help     (or just `%s` for the menu)\n", prog, prog);
+    return 1;
+}
+
+static int command_needs_args(const char *prog, int idx) {
+    fprintf(stderr, "minicontainer: `%s` needs more arguments\n"
+                    "Usage: %s %s\n", commands[idx].name, prog, commands[idx].syn);
+    return 1;
+}
+
 int main(int argc, char **argv) {
     /* Become a subreaper to reap descendant zombies and ensure cgroup cleanup */
     prctl(PR_SET_CHILD_SUBREAPER, 1);
@@ -36,10 +126,14 @@ int main(int argc, char **argv) {
         return 0;
     }
     if (argc >= 2 && strcmp(argv[1], "help") == 0) {
+        int idx = argc >= 3 ? find_command(argv[2]) : -1;
         if (argc >= 3 && strcmp(argv[2], "run") == 0) print_run_help(argv[0]);
         else if (argc >= 3 && strcmp(argv[2], "wizard") == 0) print_wizard_help(argv[0]);
         else if (argc >= 3 && strcmp(argv[2], "menu") == 0) print_menu_help(argv[0]);
         else if (argc >= 3 && strcmp(argv[2], "docker") == 0) print_docker_help(argv[0]);
+        else if (idx >= 0 && strcmp(argv[2], "help") != 0)
+            printf("Usage: %s %s\n\nAll commands: %s --help\n", argv[0], commands[idx].syn, argv[0]);
+        else if (argc >= 3 && strcmp(argv[2], "help") != 0) return unknown_command(argv[0], argv[2]);
         else print_usage(argv[0]);
         return 0;
     }
@@ -59,7 +153,10 @@ int main(int argc, char **argv) {
         }
         return do_check(json);
     }
-    if (argc >= 3 && (strcmp(argv[1], "watchdog") == 0 || strcmp(argv[1], "metrics") == 0)) {
+    /* `metrics` alone writes to the default directory; a bare `watchdog` stays
+     * a usage error on purpose (it would arm /dev/watchdog with no PID to watch). */
+    if ((argc >= 3 && (strcmp(argv[1], "watchdog") == 0 || strcmp(argv[1], "metrics") == 0))
+        || (argc == 2 && strcmp(argv[1], "metrics") == 0)) {
         if (strcmp(argv[1], "watchdog") == 0) return do_watchdog(argc, argv);
         return do_metrics(argc, argv);
     }
@@ -296,6 +393,15 @@ int main(int argc, char **argv) {
         print_run_help(argv[0]);
         return 1;
     }
+    /* A word that is not `run` and not an option: either a known command that
+     * is missing its arguments, or a typo. Options first (`--ram=… CMD`) keep the
+     * old implicit-run form working. */
+    if (argc >= 2 && argv[1][0] != '-' && strcmp(argv[1], "run") != 0
+        && strcmp(argv[1], "update") != 0 && strcmp(argv[1], "compose") != 0) {
+        int idx = find_command(argv[1]);
+        if (idx >= 0) return command_needs_args(argv[0], idx);
+        return unknown_command(argv[0], argv[1]);
+    }
     /* Two commands were deliberately removed in 2.2.0; say so instead of
      * falling through to `run` and complaining about --rootfs. */
     if (argc >= 2 && (strcmp(argv[1], "update") == 0 || strcmp(argv[1], "compose") == 0)) {
@@ -314,7 +420,22 @@ int main(int argc, char **argv) {
     c.orig_argc = argc;
     c.orig_argv = argv;
     parse_args(argc, argv, &c);
-    if (!c.rootfs && !c.image) c.rootfs = "/opt/rootfs";
+    if (!c.rootfs && !c.image) {
+        c.rootfs = "/opt/rootfs";
+        /* No --image and no --rootfs: say which one is missing instead of the
+         * bare "--rootfs must contain /bin/sh" about a path the user never typed. */
+        struct stat st;
+        if (lstat("/opt/rootfs/bin/sh", &st) != 0) {
+            fprintf(stderr,
+                    "minicontainer: no image given (and the default rootfs /opt/rootfs is empty)\n"
+                    "  pick one:   %s images                     (what is here)\n"
+                    "              %s pull alpine:3.19           (get one)\n"
+                    "  then:       %s run --image=alpine-3.19 /bin/sh\n"
+                    "  or simply:  %s                            (menu)\n",
+                    argv[0], argv[0], argv[0], argv[0]);
+            return 1;
+        }
+    }
     validate_input(&c);
     if ((!c.cmd || !c.cmd[0]) && !c.image) {
         print_usage(argv[0]);

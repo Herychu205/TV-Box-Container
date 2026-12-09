@@ -1,33 +1,36 @@
 # GUIDE.md — Hướng dẫn sử dụng minicontainer
 
 Hướng dẫn đầy đủ: build, deploy, mọi lệnh CLI kèm ví dụ, profile rootfs, test/soak/bench, kết nối box
-và xử lý sự cố. Kiến trúc bên trong xem `FINAL.md`; lịch sử kế hoạch xem `PLAN.md`.
+và xử lý sự cố. Kiến trúc bên trong xem `docs/FINAL.md`; lịch sử kế hoạch xem `docs/PLAN.md`.
 
 Mọi lệnh chạy **trên box** đều cần `root` (namespaces + cgroup + mount). Mọi lệnh build chạy **trên laptop**.
 
 ---
 
-## 0. Bắt đầu trong 2 lệnh (menu kiểu menuconfig)
+## 0. Bắt đầu trong 3 lệnh (menu kiểu menuconfig)
 
 ```bash
-minicontainer setup     # kiểm máy (kernel/userns/cgroup/iptables/xattr), ghi cấu hình, pull image đầu
-minicontainer           # menu toàn màn hình
+sudo minicontainer check   # máy đủ điều kiện chưa? thiếu gì có dòng "fix:" chỉ cách sửa
+sudo minicontainer setup   # ghi cấu hình mặc định, hỏi pull image đầu tiên
+sudo minicontainer         # menu toàn màn hình
 ```
 
 - `setup` chạy `check` trước; nếu máy thiếu điều kiện bắt buộc thì exit != 0 và in rõ thiếu gì.
   Nó ghi mặc định vào `/etc/minicontainer/ui.conf` (`MC_UI_CONF` để đổi) và, nếu kho image rỗng,
   hỏi pull một image nền (mặc định `alpine-3.19`). `setup --yes` dùng cho script/CI (không hỏi).
-- `minicontainer` không tham số trên TTY mở **menu** (nhãn tiếng Anh, toàn bộ output của binary là
-  tiếng Anh): `Run a container (saved settings)`, `Wizard: create a container (7 steps)`,
-  `Containers (ps/logs/stop/rm/exec)`, `Images (list/pull/rmi)`, `Settings (...)`,
-  `Containers`, `Create a container`, `Run`, `Images`, `Settings`, `Doctor`, `Ship`, `Update`, `Help`, `Quit`.
-- Phím: `↑↓` hoặc `j/k`, `Enter` chọn, `1-9` phím tắt, `q` quay lại/thoát. Mọi màn hình có dải phím ở đáy
-  (`Up/Down select | Enter open | q back`).
-- Trước khi chạy, menu in đúng lệnh CLI tương đương (`run -d --name=… --image=… --ram=…`), sau khi
-  chạy in `[exit N]`. `Cấu hình mặc định` lưu `image/name/ram/cpu/net/ports/volume/detach`, nên lần
-  sau chỉ cần `minicontainer` rồi Enter.
+- `minicontainer` không tham số trên TTY mở **menu** (nhãn tiếng Anh): `1 Containers`,
+  `2 Create a container`, `3 Quick Run`, `4 Images`, `5 Settings`, `6 Doctor`, `7 Ship`, `8 Update`, `9 Help`, `0 Quit`.
+- Phím: `↑↓` hoặc `j/k`, `Enter` chọn, `1-9`/`0` phím tắt, `q`/`Esc` quay lại. Dòng gợi ý ở đáy màn
+  hình giải thích mục đang chọn.
+- Luồng thường dùng: **2 Create** → chọn image (danh sách, không phải gõ) → `Create` → vào thẳng shell
+  trong container (prompt có tên container). `exit` ra ngoài, container **vẫn chạy**, quay về menu.
+  Vào lại: **1 Containers** → `s`.
+- Menu chỉ hiện kết quả; lệnh nào lỗi thì hiện một trang lý do. Cấu hình mặc định lưu
+  `image/name/ram/cpu/net/ports/volume/detach`, nên lần sau chỉ cần `minicontainer` rồi Enter.
 - Không có TTY (CI, `ssh` không `-t`, pipe): menu **không** mở — in usage theo nhóm và exit 1, nên
-  script không bị treo. `minicontainer menu` cũng từ chối mềm như vậy.
+  script không bị treo.
+- Gõ sai lệnh (`minicontainer sotp app`) sẽ được gợi ý lệnh đúng; thiếu tham số (`minicontainer
+  inspect`) sẽ in đúng cú pháp của lệnh đó; `minicontainer help <lệnh>` xem nhanh một lệnh.
 
 Nếu không muốn menu, mọi thứ vẫn là CLI thường:
 
@@ -66,19 +69,22 @@ minicontainer --version
 
 ## 2. Build
 
-### 2.1. Build thường (dùng toolchain Buildroot có sẵn trên laptop)
+### 2.1. Build thường
 
 ```bash
 cd build/
-make                 # -> build/minicontainer (musl static, aarch64)
+make                 # -> build/minicontainer (tự chọn toolchain, xem dưới)
+make check           # smoke-sdk + smoke-docker + smoke-ui — không cần root, box hay image
+sudo make install    # cài vào /usr/local/bin (PREFIX=... DESTDIR=... để đổi)
 make clean && make   # build sạch
 make tools           # build bomb + breakout (công cụ test)
-bash smoke-sdk.sh     # 11 check sdk init/pack — không cần root, không cần box
-bash smoke-docker.sh  # 23 check dịch flag `docker run` — không cần root/image
+make help            # liệt kê mọi target
 ```
 
-`make` mặc định dùng `buildroot/output/host/bin/aarch64-buildroot-linux-musl-gcc` (biến `TOOLCHAIN`).
-Nếu thư mục đó không còn, chỉ định toolchain khác:
+`make` tự chọn toolchain theo thứ tự: musl của Buildroot
+(`buildroot/output/host/bin/aarch64-buildroot-linux-musl-gcc`, biến `TOOLCHAIN`) → `musl-gcc` của
+máy (nếu có kernel header cho musl) → `cc` của máy (glibc static, file lớn hơn nhưng chạy được).
+Vì vậy clone về máy nào có `gcc` + `make` cũng build được ngay. Muốn chỉ định toolchain khác:
 
 ```bash
 make CC=aarch64-linux-gnu-gcc STRIP=aarch64-linux-gnu-strip

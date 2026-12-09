@@ -2,7 +2,7 @@
 
 Tài liệu này mô tả **toàn bộ hệ thống từ đầu đến cuối**: triết lý, bản đồ module, luồng syscall của
 một lần `run`, từng cơ chế kernel được dùng, các bẫy đã gặp, bằng chứng kiểm chứng trên phần cứng thật,
-so sánh với SOTA và giới hạn. Cách dùng CLI xem `GUIDE.md`; lịch sử kế hoạch xem `PLAN.md`;
+so sánh với SOTA và giới hạn. Cách dùng CLI xem `GUIDE.md`; lịch sử kế hoạch xem `docs/PLAN.md`;
 nhật ký từng phase xem `progress/`.
 
 **Tóm tắt một dòng:** `minicontainer` là engine container zero-daemon viết bằng C, musl static
@@ -22,7 +22,7 @@ Amlogic S905W (1.8 GB RAM, kernel 6.18.38-meson64), `test.sh` **74/74 PASS** tr�
 | `build/release.sh` | tarball + `SHA256SUMS.txt` (version đọc từ `src/main.c`) |
 | `profiles/` | 4 defconfig Buildroot + `build.sh` + README |
 | `.github/workflows/build.yml` | CI 4 kiến trúc (musl, Docker Hub) + release theo tag |
-| `PLAN.md`, `GUIDE.md`, `FINAL.md`, `TASK.md`, `progress/` | tài liệu |
+| `docs/PLAN.md`, `GUIDE.md`, `docs/FINAL.md`, `docs/TASK.md`, `progress/` | tài liệu |
 | Bằng chứng phát hành | `v1.3.0` release thật trên GitHub, run `40851398981`; CI musl run `40857971212` |
 
 ---

@@ -2,7 +2,7 @@
 
 > Cập nhật: 2026-10-30 · Phiên bản: **v1.5.0** · Test trên box: **74/74 PASS** (v1.4.0) · Suite: **84 case**
 > Repo: <https://github.com/NAMKHANH145/TV-Box-Container>
-> Tài liệu nền: `PLAN.md` (lộ trình), `GUIDE.md` (cách dùng), `FINAL.md` (kiến trúc),
+> Tài liệu nền: `docs/PLAN.md` (lộ trình), `GUIDE.md` (cách dùng), `docs/FINAL.md` (kiến trúc),
 > `progress/` (nhật ký phase + bằng chứng đo).
 
 Tài liệu trả lời 3 câu: **dự án gồm module nào**, **mỗi người làm gì**, **khi nào coi là xong**.
@@ -75,7 +75,7 @@ release, không sửa box.
 | **A — Code & runtime** | **Khánh** | Toàn bộ `src/` (14+1 module); `sdk init/pack`; sửa bug; review mọi PR; quyết định release | commit + số PASS | **~70%** | box để verify |
 | **B — Phát hành & hạ tầng** | **Huy** | Checklist release theo tag; so sánh MIT vs Apache-2.0 (1 trang); theo dõi CI 4 arch + chụp log; tải 4 asset musl, chạy `--version`/`ps` bằng `qemu-*-static`, ghi bảng | `progress/RELEASE-vX.md` + log CI + bảng verify asset | 4–6 h | Khánh bấm tag (shared state) |
 | **C — QA & bằng chứng** | **Dev C** | Soak `ITER=117000` trên box (chạy đêm, báo mỗi 2 h); `bench.sh` 3 lần; `test.sh` 3 lần liền; chạy lại bộ security (bomb/breakout/mount/ptrace) | bảng số + log thô, đúng dạng "lệnh → kết quả", ghi vào `progress/VERIFICATION_LOG.md` | 8–10 h (phần lớn là chờ) | box online |
-| **D — Tài liệu, demo, báo cáo** | **Dev D** | Slide 15–18 trang từ `FINAL.md` (3 hình: sơ đồ tầng, luồng `run`, bảng so sánh); video demo 5 phút chạy thật; soát `GUIDE.md` bằng cách làm như người mới; viết báo cáo môn học | `.pptx`/PDF + video + danh sách lỗi tài liệu | 10–12 h | cần box để quay demo |
+| **D — Tài liệu, demo, báo cáo** | **Dev D** | Slide 15–18 trang từ `docs/FINAL.md` (3 hình: sơ đồ tầng, luồng `run`, bảng so sánh); video demo 5 phút chạy thật; soát `GUIDE.md` bằng cách làm như người mới; viết báo cáo môn học | `.pptx`/PDF + video + danh sách lỗi tài liệu | 10–12 h | cần box để quay demo |
 
 ### Ba người B/C/D **không** được làm
 
@@ -130,7 +130,7 @@ Task P0 trễ → cắt P2 trước, **không** cắt test và không hạ số 
 | D1 | `GUIDE.md` cho người mới | P0 | ✅ |
 | D2 | `profiles/README.md`: 4 profile, static vs dynamic | P0 | ✅ |
 | D3 | Demo 5 phút (asciinema/video) | P1 | ⬜ |
-| D4 | Báo cáo/số liệu khớp bằng chứng (`FINAL.md`) | P1 | ✅ |
+| D4 | Báo cáo/số liệu khớp bằng chứng (`docs/FINAL.md`) | P1 | ✅ |
 | D5 | Gộp 26 tài liệu → 4 file + `progress/` | P1 | ✅ |
 | D6 | LICENSE + README license | P1 | ✅ MIT (2026-10-30) |
 
@@ -170,7 +170,7 @@ scp bomb breakout root@<IP_BOX>:/opt/rootfs/   # test.sh cần 2 file này trong
 
 - **Không hard-code IP/password** trong code, script hay commit — dùng `BOX=`, `SSHPASS_FILE=`.
 - PR nhỏ, mỗi PR một task ID (A1, B2…), mô tả: **làm gì – test thế nào – số đo trước/sau**.
-- Thay đổi hành vi ⇒ cập nhật `GUIDE.md` (và `FINAL.md` nếu đổi kiến trúc) trong cùng PR.
+- Thay đổi hành vi ⇒ cập nhật `GUIDE.md` (và `docs/FINAL.md` nếu đổi kiến trúc) trong cùng PR.
 - Không commit `build/buildroot/`, rootfs đã build, binary, log (đã có `.gitignore`).
 
 ### Definition of Done (áp dụng mọi task)
@@ -234,10 +234,10 @@ Local working tree sạch, `main` đã push.
 
 ### Đọc gì trước
 
-1. `PLAN.md` — vì sao làm, 4 giai đoạn.
-2. `FINAL.md` — kiến trúc, bẫy kernel, bằng chứng.
+1. `docs/PLAN.md` — vì sao làm, 4 giai đoạn.
+2. `docs/FINAL.md` — kiến trúc, bẫy kernel, bằng chứng.
 3. `GUIDE.md` — build/deploy/dùng CLI.
-4. `TASK.md` (file này) — ai làm gì, còn gì.
+4. `docs/TASK.md` (file này) — ai làm gì, còn gì.
 5. `progress/` — chi tiết từng phase khi cần truy nguyên.
 ---
 

@@ -295,7 +295,7 @@ void print_run_help(const char *prog) {
         "Usage: %s run [options] [command...]\n\n"
         "Examples:\n"
         "  %s run --image=alpine-3.19 --ram=64M /bin/sh\n"
-        "  %s run -d --name web --image=nginx-alpine --net=bridge -p 8080:80 nginx -g 'daemon off;'\n"
+        "  %s run -d --name web --image=busybox-latest --net=bridge -p 8080:8080 httpd -f -p 8080\n"
         "  %s wizard    # answer a few questions instead of flags\n\n"
         "Options: --image=NAME --name=ID --ram=64M --cpu=50\n"
         "  --net=host|isolated|bridge  -p HOST:CTR[/udp]  -v HOST:CTR[:ro]\n"

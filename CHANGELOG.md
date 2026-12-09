@@ -3,6 +3,38 @@
 All measured numbers refer to the environment recorded in
 [progress/VERIFICATION_LOG.md](progress/VERIFICATION_LOG.md). Hardware-only claims are marked.
 
+## Unreleased — dễ dùng hơn (2026-12-09)
+
+Không đổi flag hay hành vi cũ của `run`; chỉ thêm thông báo và đường tắt.
+
+### Changed
+
+- **Gõ sai lệnh được gợi ý lệnh đúng.** `minicontainer sotp app` → `unknown command 'sotp'` +
+  `did you mean: minicontainer stop [--timeout N] <id>...` (trước đây rơi xuống `run` và báo
+  `--rootfs must contain /bin/sh`). Lệnh đúng nhưng thiếu tham số (`inspect`, `start`, `exec`,
+  `service`, `oci-run`, …) in đúng cú pháp của lệnh đó. Dạng cũ `minicontainer --ram=… CMD`
+  (bắt đầu bằng option) vẫn chạy như `run`.
+- `minicontainer help <lệnh>` in cú pháp của mọi lệnh (trước chỉ có run/menu/wizard/docker).
+- `run` không có `--image`/`--rootfs` khi `/opt/rootfs` rỗng: nói rõ thiếu image và cách lấy,
+  thay vì `--rootfs must contain /bin/sh`.
+- `check`: mỗi mục `MISSING` có dòng `fix:` (lệnh cụ thể để sửa), mục tuỳ chọn thiếu có `note:`,
+  máy đủ điều kiện thì in bước tiếp theo. `check --json` không đổi.
+- `minicontainer metrics` không tham số ghi vào thư mục mặc định (trước rơi xuống `run`).
+  `watchdog` không tham số vẫn là lỗi usage (cố ý, tránh bật `/dev/watchdog` khi không có PID).
+- **Menu → volume picker liệt kê đủ thư mục.** Danh sách bị cắt ở 21 mục *trước khi* sắp xếp,
+  nên tuỳ thứ tự `readdir()` mà `/bin`, `/srv`, … biến mất (chính là 2 case `smoke-ui.sh` đỏ trên
+  máy có nhiều thư mục ở `/`). Nay đọc tối đa 150 thư mục, sắp xếp rồi cuộn; quá 150 thì có dòng báo.
+- `build/Makefile`: `make` tự chọn toolchain (Buildroot musl → `musl-gcc` có kernel header → `cc`),
+  nên clone về máy chỉ có `gcc` + `make` là build được. Thêm `make check` (3 smoke test không cần
+  root), `make install`/`uninstall` (`PREFIX`, `DESTDIR`), `make help`. `STRIP` mặc định khớp
+  toolchain được chọn. `make clean` không còn xoá `src/seccomp_strict_<arch>.c` (file có trong git,
+  trước đây clean xong là cây git bị bẩn).
+- `install.sh` in 3 bước tiếp theo sau khi cài.
+- Tài liệu: README viết lại (cài → 3 lệnh đầu tiên → bảng lệnh thường dùng → bảng lỗi thường gặp),
+  sửa thông tin cũ (compose/A-B update đã bỏ, phiên bản, kích thước). Tài liệu nội bộ chuyển vào
+  `docs/` (`PLAN*.md`, `TASK.md`, `FINAL.md`, `REF_MANUAL.md`, `REPRODUCIBLE.md`), mọi link đã sửa;
+  `GUIDE.md` §0 và §2.1 cập nhật theo menu 2.3.4 và Makefile mới.
+
 ## 2.3.4 — 2026-12-08
 
 Menu nói chuyện như một sản phẩm, không như một terminal: bỏ hết phần "ống nước" (`$ run -d …`,
@@ -371,7 +403,7 @@ without building the other architecture on the small box.
 
 ## 2.0.0 — 2026-11-16
 
-The v2.0 scope from `PLAN_FINAL.md`: run Docker/OCI images unchanged on the box, still one static
+The v2.0 scope from `docs/PLAN_FINAL.md`: run Docker/OCI images unchanged on the box, still one static
 binary under the 300 KB CI ceiling.
 
 ### Added

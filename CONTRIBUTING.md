@@ -2,7 +2,7 @@
 
 ## Before you start
 
-- Read `AGENTS.md` (project rules), then `README.md`, `COMPAT.md` and `PLAN_FINAL.md`.
+- Read `AGENTS.md` (project rules), then `README.md`, `COMPAT.md` and `docs/PLAN_FINAL.md`.
 - One binary, zero daemon, no new runtime dependency. A feature that needs a supervisor, an HTTP
   API or cgroup v1 is out of scope.
 - Never commit IP addresses, passwords, private keys, built rootfs images or `build/buildroot/`.

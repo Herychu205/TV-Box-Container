@@ -2,7 +2,7 @@
 
 > Tài liệu này là **lịch sử kế hoạch**: vì sao làm, khảo sát phần cứng, và 4 giai đoạn phát triển
 > (PLANNING → IMPLEMENT → TESTING → RELEASE) cùng trạng thái thực tế của từng mục.
-> Tài liệu liên quan: `GUIDE.md` (cách dùng), `FINAL.md` (kiến trúc chi tiết), `TASK.md` (chia việc 4 người),
+> Tài liệu liên quan: `GUIDE.md` (cách dùng), `docs/FINAL.md` (kiến trúc chi tiết), `docs/TASK.md` (chia việc 4 người),
 > `progress/` (nhật ký từng phase + log kiểm chứng theo phiên bản).
 
 **Trạng thái hiện tại: v1.4.0** — 14 module C (2.209 dòng), binary musl static ~125 KB (aarch64),
@@ -154,9 +154,9 @@ trên S905W. Mặc định `--net=host` (zero-cost), `--net=isolated` để ng�
 
 3. **`chroot` thay cho `pivot_root`.** Đã thử `pivot_root` (P2-5): dưới user namespace trên kernel này
    luôn `EPERM`. Chốt dùng `chroot` + `chdir("/")` trong mount ns riêng tư (`MS_REC|MS_PRIVATE` trên `/`).
-   Xem `FINAL.md` §5.
+   Xem `docs/FINAL.md` §5.
 
-Các bẫy kernel khác đã gặp và cách xử lý (chi tiết ở `FINAL.md` §6): `uid_map 0 65534 1` cho userns,
+Các bẫy kernel khác đã gặp và cách xử lý (chi tiết ở `docs/FINAL.md` §6): `uid_map 0 65534 1` cho userns,
 `setgroups=deny` trước khi ghi gid_map, `memfd_create` cần `MFD_CLOEXEC`, mount `/dev` phải bind node
 từ host (mknod bị từ chối trong userns), `/var/log -> ../tmp` trong Buildroot (mount đè lên symlink sẽ
 che `/tmp`), remount read-only trên tmpfs trả `EPERM` (phải fail loudly).

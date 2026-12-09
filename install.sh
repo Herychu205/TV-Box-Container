@@ -152,3 +152,8 @@ if [ "$DO_CHECK" -eq 1 ] && [ -z "$DESTDIR" ]; then
     fi
 fi
 echo "install: done"
+echo
+echo "Next:"
+echo "  sudo minicontainer check     # is this machine ready? (prints a fix for anything missing)"
+echo "  sudo minicontainer           # full-screen menu - no flags to remember"
+echo "  minicontainer --help         # every command"

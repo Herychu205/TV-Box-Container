@@ -20,5 +20,5 @@ PASS=... FAIL=... SKIP=... TONG=...
 
 - [ ] No hard-coded IP addresses, passwords or private keys
 - [ ] No binaries, buildroot output, logs or generated rootfs committed
-- [ ] Docs updated (`README.md`, `COMPAT.md`, `PLAN_FINAL.md`) when behavior changed
+- [ ] Docs updated (`README.md`, `COMPAT.md`, `docs/PLAN_FINAL.md`) when behavior changed
 - [ ] Scope stays inside the one-binary, zero-daemon design

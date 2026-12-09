@@ -110,7 +110,7 @@ The numbers in this repository were produced on:
 
 At v2.2.0 `test.sh` grew from 196 to **204 cases** and `test-compat.sh` from 11 to **14**; both were
 re-measured on the box (see above). Still pending: the 24 h soak (`ITER=117000`, started
-2026-12-06 23:49 box time; live rows in [SOAK_LIVE.md](SOAK_LIVE.md)).
+2026-12-06 23:49 box time; live rows in [SOAK_LIVE.md](progress/SOAK_LIVE.md)).
 
 Still pending: 24 h soak (deferred on purpose). See
 [progress/VERIFICATION_LOG.md](progress/VERIFICATION_LOG.md).

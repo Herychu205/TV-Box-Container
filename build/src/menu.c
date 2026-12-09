@@ -26,6 +26,8 @@
 #define UI_CONF_DEFAULT "/etc/minicontainer/ui.conf"
 #define UI_LINE 256
 #define UI_ITEMS 24
+#define UI_MENU_MAX 160   /* rows ui_menu_ex() can scroll through */
+#define UI_DIR_MAX 150    /* sub-directories the volume picker lists */
 #define UI_FIELDS 12
 
 static struct termios ui_orig;
@@ -186,7 +188,7 @@ static const char *UI_KEYS_FORM = "up/down - field    left/right - change    ent
  * `s` shortcut is enabled and pressed (the Containers list uses it for "shell"). */
 static int ui_menu_ex(const char *title, const char *const *label, const char *const *help,
                       int n, int *selp, const char *keys, const char *status, int allow_s) {
-    if (n > UI_ITEMS) n = UI_ITEMS;
+    if (n > UI_MENU_MAX) n = UI_MENU_MAX;
     if (n <= 0) return -1;
     int sel = *selp;
     if (sel < 0 || sel >= n) sel = 0;
@@ -948,11 +950,14 @@ static int ui_pick_dir(char *value, size_t vlen) {
             snprintf(cur, sizeof cur, "%s", tmp);
     }
     for (;;) {
-        static char row[UI_ITEMS + 4][UI_LINE];
-        static const char *rows[UI_ITEMS + 4];
-        static const char *helps[UI_ITEMS + 4];
-        static char paths[UI_ITEMS + 4][PATH_MAX];
-        int act[UI_ITEMS + 4];                 /* 0 none, 1 use, 2 up, 3 open */
+        /* Sized for a full directory, not for one screen: ui_menu scrolls, and
+         * a list cut at 21 entries *before* sorting used to drop folders such as
+         * /bin or /srv depending on readdir() order. */
+        static char row[UI_DIR_MAX + 4][UI_LINE];
+        static const char *rows[UI_DIR_MAX + 4];
+        static const char *helps[UI_DIR_MAX + 4];
+        static char paths[UI_DIR_MAX + 4][PATH_MAX];
+        int act[UI_DIR_MAX + 4];               /* 0 none, 1 use, 2 up, 3 open */
         int n = 0;
         snprintf(row[n], UI_LINE, "(none)  no extra directory");
         rows[n] = row[n];
@@ -975,18 +980,19 @@ static int ui_pick_dir(char *value, size_t vlen) {
             n++;
         }
         /* readdir order is arbitrary; sort so the rows never jump. */
-        char names[UI_ITEMS][256];
-        int nd = 0;
+        static char names[UI_DIR_MAX][256];
+        int nd = 0, more = 0;
         DIR *d = opendir(cur);
         int readable = d != NULL;
         if (d) {
             struct dirent *e;
-            while ((e = readdir(d)) && nd < UI_ITEMS - 3) {
+            while ((e = readdir(d))) {
                 if (e->d_name[0] == '.') continue;
                 char full[PATH_MAX];
                 struct stat st;
                 if (fmt_path(full, sizeof full, "%s/%s", cur, e->d_name) < 0) continue;
                 if (stat(full, &st) != 0 || !S_ISDIR(st.st_mode)) continue;
+                if (nd >= UI_DIR_MAX) { more++; continue; }
                 snprintf(names[nd], sizeof names[nd], "%s", e->d_name);
                 nd++;
             }
@@ -1002,7 +1008,7 @@ static int ui_pick_dir(char *value, size_t vlen) {
             }
             snprintf(names[j + 1], sizeof names[0], "%s", tn);
         }
-        for (int i = 0; i < nd && n < UI_ITEMS + 3; i++) {
+        for (int i = 0; i < nd && n < UI_DIR_MAX + 3; i++) {
             snprintf(row[n], UI_LINE, "%s/", names[i]);
             rows[n] = row[n];
             helps[n] = "open this directory";
@@ -1010,7 +1016,15 @@ static int ui_pick_dir(char *value, size_t vlen) {
             act[n] = 3;
             n++;
         }
-        if (!readable) {
+        if (more && n < UI_DIR_MAX + 4) {
+            snprintf(row[n], UI_LINE, "(%d more not shown - use the CLI: -v HOST:CONTAINER)", more);
+            rows[n] = row[n];
+            helps[n] = "this directory has too many sub-directories for one list";
+            paths[n][0] = 0;
+            act[n] = 2;
+            n++;
+        }
+        if (!readable && n < UI_DIR_MAX + 4) {
             snprintf(row[n], UI_LINE, "(cannot read %s)", cur);
             rows[n] = row[n];
             helps[n] = "permission denied - go up and pick another one";

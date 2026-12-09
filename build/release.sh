@@ -58,7 +58,7 @@ echo "=== Copying artifacts ==="
 cp minicontainer test.sh test-compat.sh smoke-sdk.sh smoke-docker.sh smoke-ui.sh bench.sh "$STAGE/"
 cp "$ROOT/install.sh" "$STAGE/"
 cp "$ROOT/README.md" "$ROOT/COMPAT.md" "$ROOT/CHANGELOG.md" "$ROOT/SECURITY.md" \
-   "$ROOT/CONTRIBUTING.md" "$ROOT/REPRODUCIBLE.md" "$ROOT/LICENSE" "$STAGE/"
+   "$ROOT/CONTRIBUTING.md" "$ROOT/docs/REPRODUCIBLE.md" "$ROOT/LICENSE" "$STAGE/"
 cp -a "$ROOT/recipes" "$STAGE/"
 for d in "$ROOT"/profiles/*.defconfig; do cp "$d" "$STAGE/profiles/"; done
 cp "$ROOT/profiles/README.md" "$STAGE/profiles/"

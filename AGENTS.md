@@ -17,11 +17,11 @@
 ## 1. Thứ tự đọc (khoảng 25 phút)
 
 1. `README.md` — một trang tổng quan.
-2. `PLAN.md` — vì sao làm, khảo sát phần cứng, 4 giai đoạn (POC → hardening → đánh giá → release),
+2. `docs/PLAN.md` — vì sao làm, khảo sát phần cứng, 4 giai đoạn (POC → hardening → đánh giá → release),
    lịch sử phiên bản, §9 việc còn lại.
-3. `FINAL.md` — kiến trúc đầu-cuối: 14 module, luồng syscall của `run`, bẫy kernel (§7), bằng chứng (§8).
+3. `docs/FINAL.md` — kiến trúc đầu-cuối: 14 module, luồng syscall của `run`, bẫy kernel (§7), bằng chứng (§8).
 4. `GUIDE.md` — build/deploy/dùng từng lệnh CLI, profile, test, troubleshooting.
-5. `TASK.md` — phân chia 4 track, Definition of Done, handoff.
+5. `docs/TASK.md` — phân chia 4 track, Definition of Done, handoff.
 6. `progress/` — chỉ mở khi cần truy nguyên: `PHASE1..16.md`, `VERIFICATION_LOG.md`, `CHANGELOG.md`,
    `PLAN-2/3/4.md` (kế hoạch cũ đã đóng).
 
