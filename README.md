@@ -416,3 +416,4 @@ listener, no daemon, no management socket. Report vulnerabilities privately as d
 ## License
 
 MIT — see [LICENSE](LICENSE).
+
