@@ -237,7 +237,10 @@ static void env_set(struct bstate *b, const char *kv) {
     for (int i = 0; i < b->nenv; i++) {
         size_t l = strchr(b->env[i], '=') - b->env[i] + 1;
         if (strncmp(b->env[i], kv, l) == 0) {
-            fmt_path(b->env[i], BUF_SIZE_LARGE, "%s", kv);
+            /* env[i] came from strdup: replacing it in place overflowed it
+             * whenever the new value was longer. */
+            char *nv = strdup(kv);
+            if (nv) { free(b->env[i]); b->env[i] = nv; }
             return;
         }
     }
@@ -506,6 +509,26 @@ int do_build(int argc, char **argv) {
                 fprintf(stderr, "minicontainer: build: cannot copy base rootfs\n");
                 rc = 1;
                 break;
+            }
+            /* RUN sees the base image's ENV, as in Docker: golang puts `go` in
+             * PATH=/usr/local/go/bin:..., temurin sets JAVA_HOME. The built image
+             * keeps them too (its env file is written from b.env). */
+            {
+                char ep[PATH_MAX];
+                fmt_path(ep, sizeof ep, "%s/images/%s/env", img_base(), name);
+                int efd = open(ep, O_RDONLY | O_CLOEXEC);
+                if (efd >= 0) {
+                    static char eb[BUF_SIZE_HUGE];
+                    ssize_t en = read(efd, eb, sizeof eb - 1);
+                    close(efd);
+                    for (ssize_t k = 0; en > 0 && k < en; ) {
+                        eb[en] = 0;
+                        char *kv = eb + k;
+                        size_t kl = strlen(kv);
+                        if (kl && strchr(kv, '=') && kv[0] != '=') env_set(&b, kv);
+                        k += (ssize_t)kl + 1;
+                    }
+                }
             }
             if (b.base_man) { mc_manifest_free(b.base_man); b.base_man = NULL; }
 	fmt_path(b.base_ref, sizeof b.base_ref, "%s", basev);

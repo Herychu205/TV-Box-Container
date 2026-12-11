@@ -531,6 +531,9 @@ int do_ship_container(const char *id, const char *out, const char *archlist) {
         }
         if (c) fclose(c);
     }
+    char orig_image[BUF_SIZE_MEDIUM];          /* before following FROM below */
+    snprintf(orig_image, sizeof orig_image, "%s", image);
+
     /* An image made here by `build` keeps its FROM as base= in its meta. Only
      * that FROM exists on a registry for other CPUs, so pack against it: the
      * Dockerfile's own files (pip install torch, COPY app/) then travel as part
@@ -681,6 +684,17 @@ int do_ship_container(const char *id, const char *out, const char *archlist) {
             fmt_path(srccmd, sizeof srccmd, "%s/cmd", dir);
             if (access(srcargv, R_OK) == 0) ship_cp(srcargv, aargv);
             if (access(srccmd, R_OK) == 0) ship_cp(srccmd, acmd);
+            /* The environment travels too (image ENV: PATH, JAVA_HOME ...): the
+             * other machine may not have the image it came from. */
+            char srcenv[PATH_MAX], aenv[PATH_MAX];
+            fmt_path(aenv, sizeof aenv, "%s/env", adir);
+            fmt_path(srcenv, sizeof srcenv, "%s/env", dir);
+            if (access(srcenv, R_OK) != 0 && orig_image[0]) {
+                char osn[BUF_SIZE_MEDIUM];
+                img_store_name(orig_image, osn, sizeof osn);
+                fmt_path(srcenv, sizeof srcenv, "%s/images/%s/env", img_base(), osn);
+            }
+            if (access(srcenv, R_OK) == 0) ship_cp(srcenv, aenv);
         }
         int bad = 0;
         for (size_t i = 0; i < pl.n; i++) {
@@ -1083,6 +1097,10 @@ int do_ship_unpack(const char *bundle) {
         fmt_path(srccmd, sizeof srccmd, "%s/cmd", cdir);
         fmt_path(dstcmd, sizeof dstcmd, "%s/cmd", dststate);
         if (access(srccmd, R_OK) == 0) ship_cp(srccmd, dstcmd);
+        char srcenv[PATH_MAX], dstenv[PATH_MAX];      /* applied on start (ns.c) */
+        fmt_path(srcenv, sizeof srcenv, "%s/env", cdir);
+        fmt_path(dstenv, sizeof dstenv, "%s/env", dststate);
+        if (access(srcenv, R_OK) == 0) ship_cp(srcenv, dstenv);
     }
     write_file(dstptr, dstroot);
     {

@@ -270,6 +270,7 @@ int do_rmi(const char *name);
 int img_save(const char *name, const char *out);
 char **img_argv(const char *name, int *argc_out);
 int img_apply_env(const char *name);
+int img_apply_env_file(const char *path);
 int layer_apply(const char *blob, const char *rootfs);
 
 /* P2: distribution-spec registry client (pull <image> from a registry). */

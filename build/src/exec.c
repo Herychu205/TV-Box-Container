@@ -181,6 +181,30 @@ int do_cp(const char *src, const char *dst) {
     return 0;
 }
 
+/* The command runs with the container's environment, like `docker exec`: the
+ * image's ENV (PATH=/opt/java/openjdk/bin:..., JAVA_HOME) and --env, read from
+ * the container's first process. Without it `exec` used the host's PATH. The
+ * shell's own prompt variables are kept. */
+static void adopt_container_env(pid_t pid) {
+    char p[BUF_SIZE_SMALL];
+    snprintf(p, sizeof p, "/proc/%d/environ", pid);
+    int fd = open(p, O_RDONLY | O_CLOEXEC);
+    if (fd < 0) return;
+    static char eb[BUF_SIZE_HUGE];
+    ssize_t n = read(fd, eb, sizeof eb - 1);
+    close(fd);
+    if (n <= 0) return;
+    eb[n] = 0;
+    for (char *s = eb; s < eb + n; s += strlen(s) + 1) {
+        char *eq = strchr(s, '=');
+        if (!eq || eq == s) continue;
+        *eq = 0;
+        if (strcmp(s, "PS1") != 0 && strcmp(s, "ENV") != 0 && strncmp(s, "MC_", 3) != 0)
+            setenv(s, eq + 1, 1);
+        *eq = '=';
+    }
+}
+
 int do_exec(const char *id, char **cmd) {
     if (!valid_name(id)) { fprintf(stderr, "invalid container id\n"); return 1; }
     char dir[BUF_SIZE_LARGE], f[PATH_MAX + BUF_SIZE_SMALL], buf[BUF_SIZE_SMALL];
@@ -211,6 +235,7 @@ int do_exec(const char *id, char **cmd) {
     if (!state_relationship_valid(cg, pid)) {
         fprintf(stderr, "container state no longer matches its cgroup\n"); return 1;
     }
+    adopt_container_env(pid);
 
     int rootfd;
     {

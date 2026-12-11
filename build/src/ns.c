@@ -67,6 +67,12 @@ int child_fn(void *arg) {
 
     /* P1: image Env must be applied before chroot (the store lives outside). */
     if (c->image) img_apply_env(c->image);
+    /* A container unpacked from `ship` may have no such image here: its env
+     * travelled as <state>/env and applies on start (reuse_state). */
+    if (c->reuse_state && c->name) {
+        char ep[PATH_MAX];
+        if (fmt_path(ep, sizeof ep, STATE_BASE "/%s/env", c->name) == 0) img_apply_env_file(ep);
+    }
     /* --env / process.env from OCI config: explicit flags win over image Env. */
     for (int i = 0; i < c->nenv; i++) {
         char buf[BUF_SIZE_LARGE];

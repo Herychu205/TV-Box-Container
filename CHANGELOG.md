@@ -33,6 +33,14 @@ All measured numbers refer to the environment recorded in
 
 ### Fixed
 
+- **`build`: `RUN` không thấy `ENV` của image FROM** (lần chạy thật đầu tiên trên Mac: `golang:1.23-alpine`
+  → `go: not found`). Docker cho `RUN` thừa hưởng env của base (`PATH=/usr/local/go/bin:…`, `JAVA_HOME`…);
+  nay `build` nạp `images/<FROM>/env` khi gặp `FROM`, và image build ra giữ luôn các biến đó.
+- **`exec` chạy với env của host**, không phải của container: `exec … java` trong image temurin không thấy
+  `java`. Nay `exec` lấy env từ tiến trình đầu của container (như `docker exec`), giữ biến prompt của `shell`.
+- **`ship` không mang env**: container unpack ở máy không có image gốc mất `PATH`/`JAVA_HOME`. Nay env đi
+  trong bundle (`v-<arch>/env`), `unpack` đặt vào state, `start` áp dụng; `rm` xoá file đó.
+- `build`: `ENV` khai lại cùng khoá với giá trị dài hơn ghi tràn vùng nhớ cấp bằng `strdup` (heap overflow).
 - **Container của image tự build không ship được sang chip khác.** `ship` hỏi registry tên image cục bộ
   (`heavy-01-1`). Image do `build` tạo có `base=<FROM>` trong meta; nay `ship` đóng gói so với image FROM đó
   (tối đa 4 tầng), nên file mà Dockerfile thêm vào (`pip install`, `COPY app/`) đi theo trong delta và

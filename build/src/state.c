@@ -722,6 +722,7 @@ int do_rm(const char *id, int force) {
     snprintf(f, sizeof f, "%s/seccomp", dir); unlink(f);
     snprintf(f, sizeof f, "%s/config", dir); unlink(f);
     snprintf(f, sizeof f, "%s/argv", dir); unlink(f);
+    snprintf(f, sizeof f, "%s/env", dir); unlink(f);     /* env that came with ship */
     snprintf(f, sizeof f, "%s/disk_exceeded", dir); unlink(f);
     snprintf(f, sizeof f, "%s/health_failed", dir); unlink(f);
     drop_shipped_rootfs(id, rootfs);
@@ -780,6 +781,7 @@ static int gc_state(const char *name, int dry) {
     snprintf(f, sizeof f, "%s/seccomp", dir);       unlink(f);
     snprintf(f, sizeof f, "%s/config", dir);        unlink(f);
     snprintf(f, sizeof f, "%s/argv", dir);          unlink(f);
+    snprintf(f, sizeof f, "%s/env", dir);           unlink(f);
     snprintf(f, sizeof f, "%s/disk_exceeded", dir); unlink(f);
     snprintf(f, sizeof f, "%s/health_failed", dir); unlink(f);
     drop_shipped_rootfs(name, rootfs);

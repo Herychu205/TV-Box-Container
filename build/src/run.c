@@ -623,7 +623,7 @@ static void rm_after_keeper(const char *dir, pid_t child) {
     }
     static const char *const files[] = {
         "pid", "cgdir", "cmd", "rootfs", "ip", "publish", "watchdog",
-        "restart_pid", "seccomp", "config", "argv", "disk_exceeded", "health_failed"
+        "restart_pid", "seccomp", "config", "argv", "env", "disk_exceeded", "health_failed"
     };
     for (size_t i = 0; i < sizeof files / sizeof files[0]; i++)
         if (fmt_path(f, sizeof f, "%s/%s", dir, files[i]) == 0) unlink(f);

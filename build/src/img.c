@@ -593,6 +593,11 @@ char **img_argv(const char *name, int *argc_out) {
 int img_apply_env(const char *name) {
     char path[PATH_MAX];
     fmt_path(path, sizeof path, "%s/images/%s/env", img_base(), name);
+    return img_apply_env_file(path);
+}
+
+/* KEY=VALUE\0... file into this process's environment. */
+int img_apply_env_file(const char *path) {
     size_t len = 0;
     char *buf = read_all(path, &len);
     if (!buf) return 0;                       /* no env: inherit host env */
