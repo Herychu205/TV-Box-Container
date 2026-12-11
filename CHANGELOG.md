@@ -33,6 +33,9 @@ All measured numbers refer to the environment recorded in
 
 ### Fixed
 
+- **`pull` bỏ cuộc sau một lần đứt mạng** (TEST_HEAVY trên Mac: layer JDK của `eclipse-temurin:21-jdk`,
+  `download failed (HTTP 0)`). Trước đây đứt một lần là xoá phần đã tải, thử lại từ đầu một lần rồi thôi.
+  Nay tải tiếp từ chỗ đứt (`curl -C -`), tối đa 4 lần, nghỉ 2/4/6 s; lỗi HTTP thật (4xx trừ 429) dừng ngay.
 - **`build`: `RUN` không thấy `ENV` của image FROM** (lần chạy thật đầu tiên trên Mac: `golang:1.23-alpine`
   → `go: not found`). Docker cho `RUN` thừa hưởng env của base (`PATH=/usr/local/go/bin:…`, `JAVA_HOME`…);
   nay `build` nạp `images/<FROM>/env` khi gặp `FROM`, và image build ra giữ luôn các biến đó.

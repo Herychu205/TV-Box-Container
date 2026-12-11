@@ -314,7 +314,23 @@ static int get_blob(const struct ref *r, const char *tok, const char *digest,
 
     fmt_path(url, sizeof url, "https://%s/v2/%s/blobs/%s", r->host, r->repo, digest);
     long code = 0;
-    if (http_get(url, dst, tok, hdrf, NULL, 1, &code) < 0 || (code != 200 && code != 206)) {
+    /* A dropped connection (curl fails, HTTP 0) keeps what arrived: try again
+     * from there, a few times, before giving up. One drop on a slow link used
+     * to throw the partial blob away and fail the whole pull (a 200 MB JDK
+     * layer over Wi-Fi on the Mac VM). A real HTTP error stops at once. */
+    int ok = 0;
+    for (int attempt = 1; attempt <= 4; attempt++) {
+        int rc = http_get(url, dst, tok, hdrf, NULL, 1, &code);
+        if (rc == 0 && (code == 200 || code == 206)) { ok = 1; break; }
+        if (rc == 0 && code == 416) { unlink(dst); continue; }       /* stale partial */
+        if (rc == 0 && code >= 400 && code != 429) break;           /* real error */
+        if (attempt < 4) {
+            fprintf(stderr, "minicontainer: pull: blob %.12s.. interrupted (HTTP %ld), resuming (%d/3)\n",
+                    hex, code, attempt);
+            sleep((unsigned)(2 * attempt));
+        }
+    }
+    if (!ok) {
         /* Server may not do ranges; retry from scratch once. */
         unlink(dst);
         if (http_get(url, dst, tok, hdrf, NULL, 0, &code) < 0 || code != 200) {
