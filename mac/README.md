@@ -7,6 +7,8 @@ làm đúng như vậy nhưng tối giản:
 - **Một máy ảo Ubuntu nhỏ** (Lima, dùng Virtualization.framework của Apple), tạo một lần.
 - **minicontainer build từ chính repo này** bên trong máy ảo. Bản bạn đang sửa cũng là bản chạy.
 - Mọi lệnh `minicontainer-mac …` được chuyển thành `sudo minicontainer …` trong máy ảo. Menu, `ps`, `ship`… y hệt Linux.
+- Đã chạy trên Mac Apple Silicon thật (Lima 2.3.1, máy ảo Ubuntu 26.04 aarch64): `check` đủ 11 mục, Node/Go
+  PASS trong TEST_HEAVY.
 
 | Mac | Máy ảo | Ý nghĩa |
 |---|---|---|
@@ -54,7 +56,7 @@ minicontainer-mac ship --unpack ~/Downloads/app.tar.gz
 minicontainer-mac start app
 ```
 
-Bộ test nặng chạy trong máy ảo; bundle và kết quả nằm ở `/tmp/lima/minicontainer/heavy/` trên Mac:
+Bộ test nặng chạy trong máy ảo; xong mỗi lần, kết quả và bundle được chép về `~/minicontainer-heavy/` trên Mac:
 
 ```bash
 minicontainer-mac heavy pack                 # 8 bài, ship cho aarch64 + x86_64
@@ -78,4 +80,7 @@ Bên trong máy ảo, minicontainer vẫn không có daemon.
 | `heavy pack\|verify\|clean` | TEST_HEAVY trong máy ảo |
 | `vm-status` / `vm-start` / `vm-stop` / `vm-shell` / `vm-delete` | quản lý máy ảo |
 
-Biến môi trường: `MC_VM` (tên máy ảo), `MC_VM_CPUS`, `MC_VM_MEMORY`, `LIMACTL`, `MC_XFER`.
+Biến môi trường: `MC_VM` (tên máy ảo), `MC_VM_CPUS`, `MC_VM_MEMORY`, `LIMACTL`, `MC_HEAVY_DIR`.
+
+File đi qua lại bằng `limactl copy`: máy ảo chỉ đọc được thư mục home của Mac. Lima 2.x không còn chia sẻ
+`/tmp/lima`, nên script không dựa vào thư mục chia sẻ nào để ghi.

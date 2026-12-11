@@ -14,17 +14,22 @@
 #   minicontainer-mac update             rebuild minicontainer from this repo
 #   minicontainer-mac vm-status | vm-stop | vm-start | vm-shell | vm-delete
 #
-# Files: the VM reads your home folder (read-only) at the same path, and both sides
-# write /tmp/lima. Output files (-o) are written there and moved to the path you gave.
+# Files: the VM reads your home folder (read-only) at the same path. Output files (-o)
+# are written in the VM and copied to the path you gave with `limactl copy`; input
+# archives outside your home folder are copied in the same way. (Lima 2.x no longer
+# shares /tmp/lima, so nothing here relies on a writable shared folder.)
 # Env: MC_VM (VM name, default minicontainer)  MC_VM_CPUS (2)  MC_VM_MEMORY (GiB, 4)
-#      LIMACTL (limactl binary)  MC_XFER (shared folder, default /tmp/lima/minicontainer)
+#      LIMACTL (limactl binary)  MC_HEAVY_DIR (TEST_HEAVY results on the Mac,
+#      default ~/minicontainer-heavy)
 # Works with the bash 3.2 that ships with macOS.
 set -u
 VM=${MC_VM:-minicontainer}
 CPUS=${MC_VM_CPUS:-2}
 MEM=${MC_VM_MEMORY:-4}
 LIMACTL=${LIMACTL:-limactl}
-XFER=${MC_XFER:-/tmp/lima/minicontainer}
+XFER=/tmp/mc-xfer                                  # inside the VM, owned by the VM user
+HEAVY_HOST=${MC_HEAVY_DIR:-$HOME/minicontainer-heavy}
+HEAVY_VM=/var/tmp/mc-heavy                         # inside the VM
 HERE=$(cd "$(dirname "$0")" && pwd -P)
 REPO=$(cd "$HERE/.." && pwd -P)
 
@@ -39,13 +44,15 @@ need_lima() {
 }
 vm_exists()  { "$LIMACTL" list -q 2>/dev/null | grep -qx "$VM"; }
 vm_status()  { "$LIMACTL" list --format '{{.Status}}' "$VM" 2>/dev/null | head -1; }
-# A path the VM sees at the same place: under the home mount or the shared folder.
+# A path the VM sees at the same place: under the (read-only) home mount.
 visible() {
     case "$1" in
-        "$HOME"|"$HOME"/*|/tmp/lima|/tmp/lima/*) return 0 ;;
+        "$HOME"|"$HOME"/*) return 0 ;;
         *) return 1 ;;
     esac
 }
+to_vm()   { "$LIMACTL" copy "$1" "$VM:$2" >/dev/null || die "cannot copy $1 into the VM"; }
+from_vm() { "$LIMACTL" copy "$@" >/dev/null; }
 in_vm() {   # run a command in the VM, from the current folder when the VM can see it
     local wd=/
     visible "$PWD" && wd=$PWD
@@ -58,7 +65,7 @@ ensure_vm() {
         note "starting the Linux VM '$VM' ..."
         "$LIMACTL" start --tty=false "$VM" >/dev/null || die "could not start the VM (limactl start $VM)"
     fi
-    mkdir -p "$XFER"
+    in_vm mkdir -p "$XFER"
 }
 
 create_vm() {
@@ -73,8 +80,9 @@ create_vm() {
 build_in_vm() {
     local src="$REPO/build"
     if ! visible "$src"; then            # repo outside the home folder: hand it over
-        rm -rf "$XFER/src" && mkdir -p "$XFER/src" && cp -R "$REPO/build" "$XFER/src/" || die "cannot copy the sources"
-        src="$XFER/src/build"
+        in_vm rm -rf "$XFER/build"
+        "$LIMACTL" copy -r "$REPO/build" "$VM:$XFER/" >/dev/null || die "cannot copy the sources into the VM"
+        src="$XFER/build"
     fi
     note "building minicontainer from $REPO inside the VM ..."
     in_vm sh -c "rm -rf /tmp/mcbuild && cp -R '$src' /tmp/mcbuild && cd /tmp/mcbuild && make clean >/dev/null 2>&1; make && sudo make install" \
@@ -119,7 +127,7 @@ translate() {          # prints the rewritten arguments, NUL separated
                         local abs=$a
                         case "$abs" in /*) ;; *) abs="$PWD/$abs" ;; esac
                         if ! visible "$abs"; then
-                            cp "$abs" "$XFER/in-$$-$(basename "$abs")" || die "cannot copy $abs"
+                            to_vm "$abs" "$XFER/in-$$-$(basename "$abs")"
                             abs="$XFER/in-$$-$(basename "$abs")"
                         fi
                         printf '%s\0' "$abs"
@@ -147,38 +155,51 @@ forward() {            # minicontainer <args> inside the VM, as root
     while IFS= read -r line; do
         [ -n "$line" ] || continue
         vmp=${line%%|*}; hp=${line#*|}
-        if [ -e "$vmp" ]; then
+        if in_vm sudo test -e "$vmp"; then
             if [ $rc -eq 0 ]; then
-                mkdir -p "$(dirname "$hp")" && mv -f "$vmp" "$hp" && echo "minicontainer-mac: saved $hp"
-            else
-                rm -f "$vmp"
+                in_vm sudo chmod a+r "$vmp"
+                mkdir -p "$(dirname "$hp")"
+                if from_vm "$VM:$vmp" "$hp"; then echo "minicontainer-mac: saved $hp"
+                else note "could not copy $vmp out of the VM"; rc=1; fi
             fi
+            in_vm sudo rm -f "$vmp"
         fi
     done <<EOF
 $OUT_PAIRS
 EOF
-    rm -f "$XFER"/in-$$-* 2>/dev/null
+    in_vm sh -c "rm -f $XFER/in-$$-*" 2>/dev/null
     return $rc
 }
 
-do_heavy() {           # TEST_HEAVY inside the VM; bundles + results land in the shared folder
+do_heavy() {           # TEST_HEAVY inside the VM; results + bundles copied back to the Mac
     ensure_vm
     local mode=${1:-}; shift || true
-    local h="$XFER/heavy"
-    mkdir -p "$h/bundles" "$h/results"
     local script="$REPO/TEST_HEAVY/heavy.sh"
-    visible "$script" || die "the repo must be under your home folder for heavy (or copy TEST_HEAVY there)"
+    visible "$script" || die "the repo must be under your home folder for heavy"
+    in_vm sudo mkdir -p "$HEAVY_VM/bundles" "$HEAVY_VM/results"
+    local rc=0
     case $mode in
-        pack)   in_vm sudo env OUT="$h/bundles" RESULTS="$h/results" bash "$script" pack "$@" ;;
-        verify) local dir=${1:-$h/bundles}
-                case "$dir" in /*) ;; *) dir="$PWD/$dir" ;; esac
-                if ! visible "$dir"; then mkdir -p "$h/incoming" && cp "$dir"/*.tar.gz "$h/incoming/" && dir="$h/incoming"; fi
-                in_vm sudo env OUT="$dir" RESULTS="$h/results" bash "$script" verify "$dir" ;;
-        clean)  in_vm sudo bash "$script" clean ;;
+        pack)   in_vm sudo env OUT="$HEAVY_VM/bundles" RESULTS="$HEAVY_VM/results" bash "$script" pack "$@"; rc=$? ;;
+        verify) local dir=${1:-$HEAVY_VM/bundles}
+                if [ -n "${1:-}" ]; then
+                    case "$dir" in /*) ;; *) dir="$PWD/$dir" ;; esac
+                    if ! visible "$dir"; then        # bundles from WSL/box on a USB disk etc.
+                        in_vm rm -rf "$XFER/incoming"; in_vm mkdir -p "$XFER/incoming"
+                        local f; for f in "$dir"/*.tar.gz; do to_vm "$f" "$XFER/incoming/$(basename "$f")"; done
+                        dir="$XFER/incoming"
+                    fi
+                fi
+                in_vm sudo env OUT="$dir" RESULTS="$HEAVY_VM/results" bash "$script" verify "$dir"; rc=$? ;;
+        clean)  in_vm sudo bash "$script" clean; in_vm sudo rm -rf "$HEAVY_VM"; rm -rf "$HEAVY_HOST"; return 0 ;;
         *) die "usage: $0 heavy pack [NN...] | heavy verify [BUNDLE_DIR] | heavy clean" ;;
     esac
-    local rc=$?
-    echo "minicontainer-mac: bundles: $h/bundles   results: $h/results   (on this Mac)"
+    mkdir -p "$HEAVY_HOST"
+    in_vm sudo chmod -R a+rX "$HEAVY_VM"
+    from_vm -r "$VM:$HEAVY_VM/results" "$HEAVY_HOST/" || note "could not copy the results out of the VM"
+    if [ "$mode" = pack ]; then
+        from_vm -r "$VM:$HEAVY_VM/bundles" "$HEAVY_HOST/" || note "could not copy the bundles out of the VM"
+    fi
+    echo "minicontainer-mac: results: $HEAVY_HOST/results   bundles: $HEAVY_HOST/bundles   (on this Mac)"
     return $rc
 }
 
