@@ -63,8 +63,10 @@ ensure_vm() {
 
 create_vm() {
     note "creating the Linux VM '$VM' ($CPUS CPU, $MEM GiB RAM, Ubuntu LTS) - first time only, a few minutes"
-    "$LIMACTL" start --name="$VM" --cpus="$CPUS" --memory="$MEM" --tty=false template:ubuntu-lts \
-        || "$LIMACTL" start --name="$VM" --cpus="$CPUS" --memory="$MEM" --tty=false template://ubuntu-lts \
+    # --containerd=none: Lima's default VM also downloads nerdctl/containerd (~280 MB)
+    # and runs containerd in the background; minicontainer needs neither.
+    "$LIMACTL" start --name="$VM" --cpus="$CPUS" --memory="$MEM" --containerd=none --tty=false template:ubuntu-lts \
+        || "$LIMACTL" start --name="$VM" --cpus="$CPUS" --memory="$MEM" --tty=false template:ubuntu-lts \
         || die "could not create the VM (see the limactl output above)"
 }
 
