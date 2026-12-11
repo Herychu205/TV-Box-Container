@@ -43,7 +43,8 @@ host_info() {
 # ---------------------------------------------------------------- pack (machine A)
 pack_one() {
     local dir=$1 t; t=$(basename "$dir")
-    local nn=${t%%_*} name="hv$nn" img="heavy-$nn-1" log="$RES/pack-$t.log"
+    local nn=${t%%_*}
+    local name="hv$nn" img="heavy-$nn-1" log="$RES/pack-$t.log"
     local ram pack expect from
     ram=$(tval "$dir" RAM); pack=$(tval "$dir" PACK); expect=$(tval "$dir" EXPECT)
     from=$(awk 'toupper($1)=="FROM"{print $2; exit}' "$dir/Dockerfile")
@@ -213,7 +214,8 @@ do_verify() {
 }
 
 summary() {
-    local kind=$1 f="$RES/$kind.tsv" md="$RES/summary-$kind.md"
+    local kind=$1
+    local f="$RES/$kind.tsv" md="$RES/summary-$kind.md"
     {
         echo "# TEST_HEAVY $kind on $ARCH - $(date -u +%Y-%m-%dT%H:%MZ)"
         echo
