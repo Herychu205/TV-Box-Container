@@ -130,6 +130,18 @@ sudo minicontainer ship --unpack app.tar.gz && sudo minicontainer start app    #
 `ship --inspect FILE` shows what is inside. To move an *image* instead of a container use
 `export [--arch=ARCH] IMAGE -o FILE` / `import FILE`.
 
+What crosses CPUs and how, without emulation:
+
+| In the container | In the other CPU's variant |
+|---|---|
+| scripts, data, models, Python/JS sources, JVM bytecode | copied as they are |
+| pip packages with compiled code (numpy, torch, tensorflow, onnxruntime…) | the **official wheel for that CPU**, same version, fetched by the container's own pip at pack time |
+| your own binaries built for both CPUs side by side (`app-x86_64` + `app-aarch64`, e.g. `GOARCH=`) | only that CPU's binary is kept |
+| a binary built for one CPU only | refused for the other CPU, loudly, instead of shipping a binary that cannot start |
+
+Python ML stacks need a glibc base (`python:3.12-slim`): torch and tensorflow publish no musl wheels.
+Proof with heavy workloads, both directions: [TEST_HEAVY/](TEST_HEAVY/).
+
 **No network on the box?** Use a rootfs directory or tarball: `pull base-mini --url=/srv/rootfs
 --dest=/opt/rootfs --sha256=<sum>`, then `run --rootfs=/opt/rootfs /bin/sh`.
 

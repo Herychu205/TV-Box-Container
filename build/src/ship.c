@@ -10,6 +10,7 @@
  */
 #include "common.h"
 #include "jsmn.h"
+#include "shipwheel.h"
 
 static void store_key(const char *ref, char *out, size_t n) {
  const char *p = strrchr(ref, '/');
@@ -409,14 +410,14 @@ static int portable_copy(const char *srcroot, const char *rel, const char *dstag
     if (mkdir_parent(dst) != 0) return -1;
     struct stat st;
     if (lstat(src, &st) == 0 && S_ISDIR(st.st_mode)) {
-        /* Copy the contents, not the directory itself: the parent usually exists
-         * already and `cp -a src dst` would nest it (opt/app/app/...). */
-        char sd[PATH_MAX], dd[PATH_MAX];
-        if (fmt_path(sd, sizeof sd, "%s/.", src) < 0 || fmt_path(dd, sizeof dd, "%s/.", dst) < 0)
-            return -1;
+        /* The delta lists every entry, a new directory's children included, so
+         * only the directory itself is made here. Copying its contents too (as
+         * before) copied every file twice and slipped a new directory's ELF files
+         * (the .so files under site-packages/torch) past the per-file CPU check below. */
         if (ship_mkdirs(dst) != 0) return -1;
-        char *const cpd[] = { "/usr/bin/cp", "-a", sd, dd, NULL };
-        return run_wait(cpd);
+        if (lchown(dst, st.st_uid, st.st_gid) != 0 && errno != EPERM) return -1;
+        chmod(dst, st.st_mode & 07777);
+        return 0;
     }
     char *const cp[] = { "/usr/bin/cp", "-a", src, dst, NULL };
     return run_wait(cp);
@@ -478,6 +479,29 @@ static int ship_elf_arch(const char *path, char *out, size_t n) {
     return 0;
 }
 
+/* Does the directory holding 'path' contain an ELF file built for 'arch'? */
+static int dir_has_elf_for(const char *path, const char *arch) {
+    char dir[PATH_MAX];
+    snprintf(dir, sizeof dir, "%s", path);
+    char *slash = strrchr(dir, '/');
+    if (!slash) return 0;
+    *slash = 0;
+    DIR *d = opendir(dir);
+    if (!d) return 0;
+    struct dirent *e;
+    int found = 0;
+    while (!found && (e = readdir(d))) {
+        if (e->d_name[0] == '.') continue;
+        char f[PATH_MAX], a[BUF_SIZE_SMALL];
+        struct stat st;
+        if (fmt_path(f, sizeof f, "%s/%s", dir, e->d_name) < 0) continue;
+        if (lstat(f, &st) != 0 || !S_ISREG(st.st_mode)) continue;
+        if (ship_elf_arch(f, a, sizeof a) == 0 && strcmp(a, arch) == 0) found = 1;
+    }
+    closedir(d);
+    return found;
+}
+
 int do_ship_container(const char *id, const char *out, const char *archlist) {
     if (!valid_name(id)) {
         fprintf(stderr, "minicontainer: ship: invalid container id\n");
@@ -507,6 +531,25 @@ int do_ship_container(const char *id, const char *out, const char *archlist) {
         }
         if (c) fclose(c);
     }
+    /* An image made here by `build` keeps its FROM as base= in its meta. Only
+     * that FROM exists on a registry for other CPUs, so pack against it: the
+     * Dockerfile's own files (pip install torch, COPY app/) then travel as part
+     * of the delta, and the other CPU's FROM is fetched as usual. Without this a
+     * container of a locally built image could not leave this CPU at all. */
+    for (int depth = 0; image[0] && depth < 4; depth++) {
+        char sn[BUF_SIZE_MEDIUM], mp[PATH_MAX], mb[BUF_SIZE_LARGE], from[BUF_SIZE_MEDIUM] = "";
+        img_store_name(image, sn, sizeof sn);
+        if (fmt_path(mp, sizeof mp, "%s/images/%s/meta", img_base(), sn) < 0 ||
+            read_small(mp, mb, sizeof mb) < 0) break;
+        for (char *ln = strtok(mb, "\n"); ln; ln = strtok(NULL, "\n"))
+            if (strncmp(ln, "base=", 5) == 0) snprintf(from, sizeof from, "%s", ln + 5);
+        char fsn[BUF_SIZE_MEDIUM], froot[PATH_MAX];
+        img_store_name(from, fsn, sizeof fsn);
+        if (!from[0] || img_rootfs(fsn, froot, sizeof froot) != 0 || access(froot, F_OK) != 0) break;
+        printf("ship: image %s was built here FROM %s - packing against %s\n", image, from, from);
+        snprintf(image, sizeof image, "%s", from);
+    }
+
     char base[PATH_MAX], store[PATH_MAX];
     img_store_name(image, store, sizeof store);
     if (!image[0] || img_rootfs(store, base, sizeof base) != 0 || access(base, F_OK) != 0) {
@@ -585,6 +628,20 @@ int do_ship_container(const char *id, const char *out, const char *archlist) {
         snprintf(archs[na++], 32, "%s", MC_ARCH);
     }
 
+    /* pip packages with compiled code: fetched again per foreign CPU instead
+     * of being copied (shipwheel.c). Scanned once, only when it can matter. */
+    struct pyw *wplan = NULL;
+    for (int ai = 0; ai < na; ai++)
+        if (strcmp(archs[ai], MC_ARCH) != 0) {
+            wplan = pyw_scan(rootfs, pl.v, pl.n);
+            if (!wplan) {
+                fprintf(stderr, "minicontainer: ship: cannot read the Python packages\n");
+                pl_free(&pl);
+                return 1;
+            }
+            break;
+        }
+
     char varch[6][32], vtar[6][64], vsha[6][65];
     long long vsize[6];
     int nv = 0;
@@ -637,11 +694,18 @@ int do_ship_container(const char *id, const char *out, const char *archlist) {
                 continue;
             }
             char src[PATH_MAX], a[BUF_SIZE_SMALL];
+            int foreign = strcmp(archs[ai], MC_ARCH) != 0;
+            if (foreign && pyw_owned(wplan, rel)) continue;      /* fetched for that CPU below */
             if (fmt_path(src, sizeof src, "%s/%s", rootfs, rel) < 0) { bad = 1; break; }
-            if (strcmp(archs[ai], MC_ARCH) != 0 && ship_elf_arch(src, a, sizeof a) == 0 &&
-                strcmp(a, archs[ai]) != 0) {
-                fprintf(stderr, "ship: /%s is a %s binary, cannot carry it to %s\n",
-                        rel, a, archs[ai]);
+            if (foreign && ship_elf_arch(src, a, sizeof a) == 0 && strcmp(a, archs[ai]) != 0) {
+                /* Multi-CPU app directory (app-x86_64 + app-aarch64 built side by
+                 * side, e.g. GOARCH=...): each variant keeps only its own CPU's
+                 * binaries. A lone binary for another CPU is still refused. */
+                if (dir_has_elf_for(src, archs[ai])) continue;
+                fprintf(stderr, "ship: /%s is a %s binary, cannot carry it to %s\n"
+                                "      (no emulation: build it on a %s machine, or install it with pip so\n"
+                                "       ship can fetch the %s wheel)\n",
+                        rel, a, archs[ai], archs[ai], archs[ai]);
                 bad = 1;
                 break;
             }
@@ -651,6 +715,9 @@ int do_ship_container(const char *id, const char *out, const char *archlist) {
                 break;
             }
         }
+        if (!bad && strcmp(archs[ai], MC_ARCH) != 0 && pyw_count(wplan) > 0 &&
+            pyw_install(wplan, rootfs, archs[ai], aroot) < 0)
+            bad = 1;
         if (bad) {
             printf("ship: skipping %s (see above)\n", archs[ai]);
             continue;
@@ -735,6 +802,7 @@ out:
         char *const r[] = { "/usr/bin/rm", "-rf", stage, NULL };
         run_wait(r);
     }
+    pyw_free(wplan);
     pl_free(&pl);
     return rc;
 }

@@ -285,7 +285,7 @@ static int target_base(const char *ref, const char *target, const char *store,
     if (!registry) {
         fprintf(stderr, "export: base '%s' has no %s variant (this machine is %s); "
                 "add --base=<image %s> or rebuild the base\n",
-                target, ref, MC_ARCH, target);
+                ref, target, MC_ARCH, target);
         return -1;
     }
 

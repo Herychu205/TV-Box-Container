@@ -3,6 +3,37 @@
 All measured numbers refer to the environment recorded in
 [progress/VERIFICATION_LOG.md](progress/VERIFICATION_LOG.md). Hardware-only claims are marked.
 
+## Unreleased — ship phần mềm nặng sang chip khác (2026-12-11)
+
+### Added
+
+- **`ship --arch` mang được thư viện Python native sang chip khác, không giả lập** (`src/shipwheel.c`).
+  Gói pip có mã máy (numpy, scikit-learn, torch, tensorflow, onnxruntime…) không còn làm hỏng biến thể
+  chip kia: `ship` đọc `*.dist-info/RECORD` để biết gói nào chứa ELF, không chép các file đó, mà dùng chính
+  `pip` của container (`--platform --only-binary --target`) tải **wheel chính chủ cùng phiên bản** cho chip
+  đích rồi đặt vào `site-packages` của biến thể ấy. Tag nền tảng lấy theo libc của base đích
+  (`manylinux_2_17…2_N` theo `GLIBC_2.N` thật trong `libc.so.6`, hoặc `musllinux_1_1/1_2`); nhãn local như
+  `+cpu` bị bỏ (PyPI không có). Gói không có wheel cho chip đích → biến thể đó bị bỏ, kèm lý do rõ ràng.
+  Đã thử: numpy + PyYAML x86_64 → wheel AArch64, 22/22 file `.so` là AArch64, gói thuần (`six`) không đụng.
+- **Thư mục app nhiều chip**: một ELF của chip khác được bỏ qua (không làm hỏng biến thể) nếu cùng thư mục
+  có sẵn ELF cho chip đích (vd `primes-x86_64` + `primes-aarch64` build bằng `GOARCH=`). Mỗi biến thể chỉ
+  giữ binary của chip mình. Một binary chỉ có cho một chip vẫn bị từ chối như trước.
+- **`TEST_HEAVY/`**: 8 bài nặng chạy hai chiều (scikit-learn, PyTorch, TensorFlow, ONNX Runtime, Node.js,
+  Go 2 chip, Go 1 chip (phủ định), Java). Mỗi bài kiểm kết quả trên máy B bằng chính model/binary đã ship,
+  `uname -m` trong container và **đếm mọi ELF trong rootfs phải 100 % là chip của B**. Kèm số đo RAM đỉnh,
+  thời gian, kích thước bundle, RSS của runtime và probe cô lập.
+
+### Fixed
+
+- **Container của image tự build không ship được sang chip khác.** `ship` hỏi registry tên image cục bộ
+  (`heavy-01-1`). Image do `build` tạo có `base=<FROM>` trong meta; nay `ship` đóng gói so với image FROM đó
+  (tối đa 4 tầng), nên file mà Dockerfile thêm vào (`pip install`, `COPY app/`) đi theo trong delta và
+  FROM của chip kia được tải như thường.
+- **Thư mục mới trong delta bị chép 2 lần**, và ELF của nó lọt qua kiểm tra CPU: `portable_copy` chép cả
+  nội dung thư mục, trong khi từng file con vốn đã có trong danh sách. Nay chỉ tạo thư mục (giữ quyền,
+  chủ sở hữu), các file con đi qua kiểm tra như mọi file khác.
+- Thông báo "has no … variant" in sai thứ tự tham số (`'aarch64' has no alpine-3.19 variant`).
+
 ## Unreleased — dễ dùng hơn (2026-12-09)
 
 Không đổi flag hay hành vi cũ của `run`; chỉ thêm thông báo và đường tắt.
