@@ -23,6 +23,14 @@ All measured numbers refer to the environment recorded in
   `uname -m` trong container và **đếm mọi ELF trong rootfs phải 100 % là chip của B**. Kèm số đo RAM đỉnh,
   thời gian, kích thước bundle, RSS của runtime và probe cô lập.
 
+- **Bản macOS: `mac/minicontainer-mac`.** macOS không có namespace/cgroup/seccomp nên không chạy container
+  Linux trực tiếp được. Wrapper tạo một máy ảo Ubuntu nhỏ bằng Lima (Virtualization.framework: aarch64 trên
+  Apple Silicon, cùng chip với TV Box), build minicontainer từ chính repo trong máy ảo và chuyển mọi lệnh vào
+  đó (`setup`, `update`, `heavy`, `vm-*`). File `-o` (ship/save/export) đi qua `/tmp/lima` rồi được đặt về đúng
+  đường dẫn trên Mac; archive nằm ngoài home được chép vào trước khi `--unpack`/`load`. Chạy được với bash 3.2
+  của macOS. Đã kiểm luồng tham số bằng `limactl` giả trên Linux; **chưa chạy trên Mac thật**.
+- `TEST_HEAVY/heavy.sh`: biến `RESULTS` để ghi kết quả ra ngoài repo (bản Mac dùng, vì home chỉ đọc trong máy ảo).
+
 ### Fixed
 
 - **Container của image tự build không ship được sang chip khác.** `ship` hỏi registry tên image cục bộ

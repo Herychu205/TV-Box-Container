@@ -1,0 +1,198 @@
+#!/bin/bash
+# minicontainer-mac - minicontainer on macOS.
+#
+# macOS has no namespaces, cgroups or seccomp, so a container runtime cannot run on
+# Darwin itself. This wrapper keeps one small Linux VM (Lima, Apple's
+# Virtualization.framework) with minicontainer built from THIS repository, and runs
+# every command there. Apple Silicon -> the VM is aarch64 (same CPU as the TV Box);
+# Intel Mac -> x86_64. Nothing is emulated.
+#
+#   minicontainer-mac setup              create the VM, build + install minicontainer
+#   minicontainer-mac                    the menu
+#   minicontainer-mac <any command>      e.g. run, ps, pull, ship --container app -o ~/app.tar.gz
+#   minicontainer-mac heavy pack|verify [args]   TEST_HEAVY inside the VM
+#   minicontainer-mac update             rebuild minicontainer from this repo
+#   minicontainer-mac vm-status | vm-stop | vm-start | vm-shell | vm-delete
+#
+# Files: the VM reads your home folder (read-only) at the same path, and both sides
+# write /tmp/lima. Output files (-o) are written there and moved to the path you gave.
+# Env: MC_VM (VM name, default minicontainer)  MC_VM_CPUS (2)  MC_VM_MEMORY (GiB, 4)
+#      LIMACTL (limactl binary)  MC_XFER (shared folder, default /tmp/lima/minicontainer)
+# Works with the bash 3.2 that ships with macOS.
+set -u
+VM=${MC_VM:-minicontainer}
+CPUS=${MC_VM_CPUS:-2}
+MEM=${MC_VM_MEMORY:-4}
+LIMACTL=${LIMACTL:-limactl}
+XFER=${MC_XFER:-/tmp/lima/minicontainer}
+HERE=$(cd "$(dirname "$0")" && pwd -P)
+REPO=$(cd "$HERE/.." && pwd -P)
+
+die()  { echo "minicontainer-mac: $*" >&2; exit 1; }
+note() { echo "minicontainer-mac: $*" >&2; }
+
+# --------------------------------------------------------------------- VM plumbing
+need_lima() {
+    command -v "$LIMACTL" >/dev/null 2>&1 && return 0
+    die "Lima is not installed. Install it once with:  brew install lima
+       (Homebrew: https://brew.sh). Then run:  $0 setup"
+}
+vm_exists()  { "$LIMACTL" list -q 2>/dev/null | grep -qx "$VM"; }
+vm_status()  { "$LIMACTL" list --format '{{.Status}}' "$VM" 2>/dev/null | head -1; }
+# A path the VM sees at the same place: under the home mount or the shared folder.
+visible() {
+    case "$1" in
+        "$HOME"|"$HOME"/*|/tmp/lima|/tmp/lima/*) return 0 ;;
+        *) return 1 ;;
+    esac
+}
+in_vm() {   # run a command in the VM, from the current folder when the VM can see it
+    local wd=/
+    visible "$PWD" && wd=$PWD
+    "$LIMACTL" shell --workdir "$wd" "$VM" "$@"
+}
+ensure_vm() {
+    need_lima
+    vm_exists || die "no VM yet - run:  $0 setup"
+    if [ "$(vm_status)" != Running ]; then
+        note "starting the Linux VM '$VM' ..."
+        "$LIMACTL" start --tty=false "$VM" >/dev/null || die "could not start the VM (limactl start $VM)"
+    fi
+    mkdir -p "$XFER"
+}
+
+create_vm() {
+    note "creating the Linux VM '$VM' ($CPUS CPU, $MEM GiB RAM, Ubuntu LTS) - first time only, a few minutes"
+    "$LIMACTL" start --name="$VM" --cpus="$CPUS" --memory="$MEM" --tty=false template:ubuntu-lts \
+        || "$LIMACTL" start --name="$VM" --cpus="$CPUS" --memory="$MEM" --tty=false template://ubuntu-lts \
+        || die "could not create the VM (see the limactl output above)"
+}
+
+build_in_vm() {
+    local src="$REPO/build"
+    if ! visible "$src"; then            # repo outside the home folder: hand it over
+        rm -rf "$XFER/src" && mkdir -p "$XFER/src" && cp -R "$REPO/build" "$XFER/src/" || die "cannot copy the sources"
+        src="$XFER/src/build"
+    fi
+    note "building minicontainer from $REPO inside the VM ..."
+    in_vm sh -c "rm -rf /tmp/mcbuild && cp -R '$src' /tmp/mcbuild && cd /tmp/mcbuild && make clean >/dev/null 2>&1; make && sudo make install" \
+        || die "build failed inside the VM"
+}
+
+do_setup() {
+    need_lima
+    vm_exists || create_vm
+    ensure_vm
+    note "installing build tools in the VM (gcc, make, iptables, curl, python3) ..."
+    in_vm sudo sh -c 'export DEBIAN_FRONTEND=noninteractive; apt-get update -qq && apt-get install -y -qq build-essential iptables curl ca-certificates python3 >/dev/null' \
+        || die "apt-get failed inside the VM"
+    build_in_vm
+    in_vm sudo minicontainer check
+    echo
+    echo "ready. The VM is $(in_vm uname -m) Linux; containers run there natively."
+    echo "  $0                  menu"
+    echo "  $0 pull alpine:3.19 && $0 run --rm --image=alpine-3.19 uname -m"
+    echo "  $0 vm-stop          give the VM's RAM back to macOS when you are done"
+}
+
+# --------------------------------------------------------------------- files across
+# Output files (-o FILE) are written to the shared folder, then moved to FILE.
+# Input archives outside what the VM sees are copied into the shared folder first.
+OUT_PAIRS=""           # "vmpath|hostpath" lines to move back after a successful run
+translate() {          # prints the rewritten arguments, NUL separated
+    local prev="" a base
+    for a in "$@"; do
+        if [ "$prev" = "-o" ] || [ "$prev" = "--output" ]; then
+            base=$(basename "$a")
+            local vmp="$XFER/out-$$-$base"
+            local hp=$a
+            case "$hp" in /*) ;; *) hp="$PWD/$hp" ;; esac
+            OUT_PAIRS="$OUT_PAIRS$vmp|$hp
+"
+            printf '%s\0' "$vmp"
+        else
+            case "$a" in
+                *.tar.gz|*.tgz|*.tar)
+                    if [ -f "$a" ]; then
+                        local abs=$a
+                        case "$abs" in /*) ;; *) abs="$PWD/$abs" ;; esac
+                        if ! visible "$abs"; then
+                            cp "$abs" "$XFER/in-$$-$(basename "$abs")" || die "cannot copy $abs"
+                            abs="$XFER/in-$$-$(basename "$abs")"
+                        fi
+                        printf '%s\0' "$abs"
+                    else
+                        printf '%s\0' "$a"
+                    fi ;;
+                *) printf '%s\0' "$a" ;;
+            esac
+        fi
+        prev=$a
+    done
+}
+
+forward() {            # minicontainer <args> inside the VM, as root
+    ensure_vm
+    local args=() a tmp
+    tmp=$(mktemp "${TMPDIR:-/tmp}/mcmac.XXXXXX") || die "mktemp"
+    OUT_PAIRS=""
+    translate "$@" >"$tmp"     # not a subshell: OUT_PAIRS stays set
+    while IFS= read -r -d '' a; do args+=("$a"); done <"$tmp"
+    rm -f "$tmp"
+    in_vm sudo minicontainer ${args[@]+"${args[@]}"}
+    local rc=$?
+    local line vmp hp
+    while IFS= read -r line; do
+        [ -n "$line" ] || continue
+        vmp=${line%%|*}; hp=${line#*|}
+        if [ -e "$vmp" ]; then
+            if [ $rc -eq 0 ]; then
+                mkdir -p "$(dirname "$hp")" && mv -f "$vmp" "$hp" && echo "minicontainer-mac: saved $hp"
+            else
+                rm -f "$vmp"
+            fi
+        fi
+    done <<EOF
+$OUT_PAIRS
+EOF
+    rm -f "$XFER"/in-$$-* 2>/dev/null
+    return $rc
+}
+
+do_heavy() {           # TEST_HEAVY inside the VM; bundles + results land in the shared folder
+    ensure_vm
+    local mode=${1:-}; shift || true
+    local h="$XFER/heavy"
+    mkdir -p "$h/bundles" "$h/results"
+    local script="$REPO/TEST_HEAVY/heavy.sh"
+    visible "$script" || die "the repo must be under your home folder for heavy (or copy TEST_HEAVY there)"
+    case $mode in
+        pack)   in_vm sudo env OUT="$h/bundles" RESULTS="$h/results" bash "$script" pack "$@" ;;
+        verify) local dir=${1:-$h/bundles}
+                case "$dir" in /*) ;; *) dir="$PWD/$dir" ;; esac
+                if ! visible "$dir"; then mkdir -p "$h/incoming" && cp "$dir"/*.tar.gz "$h/incoming/" && dir="$h/incoming"; fi
+                in_vm sudo env OUT="$dir" RESULTS="$h/results" bash "$script" verify "$dir" ;;
+        clean)  in_vm sudo bash "$script" clean ;;
+        *) die "usage: $0 heavy pack [NN...] | heavy verify [BUNDLE_DIR] | heavy clean" ;;
+    esac
+    local rc=$?
+    echo "minicontainer-mac: bundles: $h/bundles   results: $h/results   (on this Mac)"
+    return $rc
+}
+
+# --------------------------------------------------------------------- dispatch
+if [ "$(uname -s)" != Darwin ] && [ -z "${MC_MAC_FORCE:-}" ]; then
+    die "this wrapper is for macOS; on Linux use minicontainer directly"
+fi
+case ${1:-} in
+    setup|install) do_setup ;;
+    update)        ensure_vm; build_in_vm ;;
+    heavy)         shift; do_heavy "$@" ;;
+    vm-status)     need_lima; vm_exists && echo "$VM: $(vm_status)" || echo "$VM: not created (run: $0 setup)" ;;
+    vm-start)      ensure_vm; echo "$VM: $(vm_status)" ;;
+    vm-stop)       need_lima; "$LIMACTL" stop "$VM" ;;
+    vm-shell)      ensure_vm; in_vm bash -l ;;
+    vm-delete)     need_lima; "$LIMACTL" delete --force "$VM" ;;
+    mac-help|-h)   sed -n '2,22p' "$0" ;;
+    *)             forward "$@" ;;
+esac

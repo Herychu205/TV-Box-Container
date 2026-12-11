@@ -167,7 +167,7 @@ More cases and the reason behind each: [COMPAT.md](COMPAT.md) and [GUIDE.md](GUI
 | Linux aarch64 / x86_64 | supported (tested on the S905W box and on x86_64 laptops) |
 | Linux armv7l / riscv64 | experimental (builds in CI, not run on hardware) |
 | Windows | inside **WSL2** (Ubuntu/Debian): same binary, same commands |
-| macOS | inside a Linux VM; the kernel features it needs do not exist on Darwin |
+| macOS | `mac/minicontainer-mac`: one small Lima VM (Apple Virtualization.framework, aarch64 on M-series) running minicontainer built from this repo; same commands, `ship` files land on the Mac — see [mac/README.md](mac/README.md) |
 
 Needs: kernel ≥ 5.0, **cgroup v2**, user namespaces, root (`sudo`). `iptables` only for
 `--net=bridge`, `curl` only to pull from a registry. `minicontainer check` tests all of these.

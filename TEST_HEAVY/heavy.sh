@@ -6,7 +6,7 @@
 #   sudo bash heavy.sh clean                 remove the test containers/images made by this script
 #
 # Env: MC (binary, default: minicontainer)  ARCHS (default x86_64,aarch64)
-#      OUT (bundle dir, default ./bundles)  KEEP=1 keeps images after pack
+#      OUT (bundle dir, default ./bundles)  RESULTS (default ./results)  KEEP=1 keeps images
 # Results: results/<this cpu>/{pack,verify}.tsv, *.log, summary-*.md
 set -u
 HERE=$(cd "$(dirname "$0")" && pwd)
@@ -14,7 +14,7 @@ MC=${MC:-minicontainer}
 ARCH=$(uname -m)
 ARCHS=${ARCHS:-x86_64,aarch64}
 OUT=${OUT:-$HERE/bundles}
-RES=$HERE/results/$ARCH
+RES=${RESULTS:-$HERE/results}/$ARCH
 STATE=${MC_STATE_BASE:-/run/minicontainer}
 mkdir -p "$RES" "$OUT"
 

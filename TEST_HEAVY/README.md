@@ -48,8 +48,11 @@ sudo bash heavy.sh verify /đường/dẫn/bundles
 sudo bash heavy.sh pack 01 04 05 06 07 08
 ```
 
+Trên Mac: `mac/minicontainer-mac heavy pack` / `heavy verify [dir]`, chạy trong máy ảo Linux
+(xem `mac/README.md`); Mac M-series là aarch64 như TV Box.
+
 Biến môi trường: `MC=/đường/dẫn/minicontainer`, `ARCHS=x86_64,aarch64`, `OUT=thư_mục_bundle`,
-`KEEP=1` (giữ image sau khi pack). Dọn dẹp: `sudo bash heavy.sh clean`.
+`RESULTS=thư_mục_kết_quả`, `KEEP=1` (giữ image sau khi pack). Dọn dẹp: `sudo bash heavy.sh clean`.
 
 ## Đọc kết quả
 
