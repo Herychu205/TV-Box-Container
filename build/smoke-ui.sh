@@ -316,15 +316,17 @@ JSON
     else
         bad "menu pty ref mapping" "rc=$rc"
     fi
-    # 20. volume: open /bin, use it, and the form stores HOST:CONTAINER
+    # 20. volume: open the first directory under / (usually bin/; /app or other
+    # names on some hosts sort first), use it, and the form stores HOST:CONTAINER
+    first=$(for d in /*/; do basename "$d"; done | LC_ALL=C sort | head -1)
     ( sleep 1; printf '2'; sleep 0.8
       printf '\033[B\033[B\033[B\033[B\033[B\033[B'; sleep 0.5; printf '\r'; sleep 0.8
-      printf '\033[B'; sleep 0.4; printf '\r'; sleep 0.8     # open bin/
-      printf '\033[B'; sleep 0.4; printf '\r'; sleep 0.8     # [ Use /bin ]
+      printf '\033[B'; sleep 0.4; printf '\r'; sleep 0.8     # open the first directory
+      printf '\033[B'; sleep 0.4; printf '\r'; sleep 0.8     # [ Use /<first> ]
       printf '\033'; sleep 0.5; printf 'q' ) \
         | timeout 30 script -qec "MC_UI_CONF=$conf2 MC_IMG_BASE=$tmp/store2 MC_STATE_BASE=$tmp/empty $MC menu" /dev/null >"$tmp/tui15" 2>&1
     rc=$?
-    if [ $rc -eq 0 ] && grep -aq "volume     /bin:/bin" "$tmp/tui15"; then
+    if [ $rc -eq 0 ] && grep -aqF "volume     /$first:/$first" "$tmp/tui15"; then
         ok "menu (pty): volume picker stores HOST:CONTAINER for -v"
     else
         bad "menu pty volume value" "rc=$rc"
