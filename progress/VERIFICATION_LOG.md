@@ -2677,3 +2677,18 @@ Lỗi thật tìm ra nhờ lượt chạy này (đã sửa):
 
 musl-gcc của sandbox in vài `-Wformat-truncation` trong `menu.c` ở **cả hai** bản (gcc mới hơn
 muslcc của CI); CI chưa chạy lại để xác nhận 0 warning và gate kích thước aarch64.
+
+CI GitHub trên fork (`workflow_dispatch`, ref `toi-gian` @ 179061e, run 48964947131), tất cả xanh:
+
+| Job | Kết quả |
+|---|---|
+| build aarch64 musl | **309 176 B** (gate 368 640 B) |
+| build armv7l / riscv64 / x86_64 musl | 300 532 / 293 000 / 284 584 B |
+| local-test Ubuntu 22.04 (privileged, container thật) | **159 PASS / 0 FAIL / 4 SKIP** of 163 |
+| local-test Ubuntu 24.04 | **159 PASS / 0 FAIL / 4 SKIP** of 163 |
+| smoke-ui | 28/0/0 |
+| hardware-test (box) | skipped (fork không có runner box) |
+
+4 SKIP: P3.8 foreign rootfs, T4 dmesg wording, T4 memory cgroup on host, Tio throughput. Gcc của image
+muslcc in `-Wformat-truncation` ở `menu.c`/`ship.c`: so trên cùng compiler, bản trước 24 loại, bản
+này 20, không có cảnh báo mới. `test.sh` trên box: chưa chạy.
