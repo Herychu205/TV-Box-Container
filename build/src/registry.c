@@ -85,13 +85,18 @@ static int http_get(const char *url, const char *dst, const char *tok,
         return -1;
     }
 
-    char *av[24];
+    char *av[32];
     int k = 0;
     av[k++] = "/usr/bin/curl";
     av[k++] = "-sS";
     av[k++] = "-L";
     av[k++] = "--max-time";
     av[k++] = "1800";
+    /* a stalled transfer (under 1 KB/s for a minute) fails and is resumed */
+    av[k++] = "--speed-limit";
+    av[k++] = "1024";
+    av[k++] = "--speed-time";
+    av[k++] = "60";
     if (resume) { av[k++] = "-C"; av[k++] = "-"; }
     av[k++] = "-o"; av[k++] = (char *)dst;
     av[k++] = "-D"; av[k++] = (char *)hdrf;

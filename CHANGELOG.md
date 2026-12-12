@@ -33,6 +33,19 @@ All measured numbers refer to the environment recorded in
 
 ### Fixed
 
+- **Mọi lệnh phụ bị giết sau 30 giây** (`run_wait`/`run_capture` đặt `alarm(30)` cho tất cả). Đây là
+  nguyên nhân thật của 3 lỗi trên Mac: `ship` PyTorch/TensorFlow có `tar -czf` vài GB bị giết giữa
+  chừng → bundle cụt (751/535 MiB), `ship --inspect` không đọc được (`runs on` rỗng); `pull`
+  `eclipse-temurin:21-jdk` có curl tải layer JDK qua Wi-Fi quá 30 s → `HTTP 0`, kể cả khi đã tải tiếp.
+  Trên TV Box (eMMC chậm) bundle lớn cũng sẽ dính. Nay lệnh xử lý dữ liệu (`tar cp rm mv gzip zstd xz
+  sha256sum curl du find cmp unsquashfs mksquashfs`) chạy tới khi xong; lệnh ngắn khác (ip, iptables…)
+  vẫn giữ mốc 30 s. curl có thêm `--speed-limit 1024 --speed-time 60` (đứng im 1 phút thì tải tiếp).
+- **`ship` ghi bundle ra `<file>.part` rồi mới đổi tên**: hỏng giữa chừng không còn để lại file cụt
+  trông như xong.
+- **`ship` lấy nhầm torch bản CUDA**: nhãn `+cpu` bị bỏ nên pip lấy `torch==2.15.0` của PyPI (bản
+  x86_64 là CUDA, ~900 MB, không import được khi thiếu gói nvidia-*). Nay giữ nguyên `2.15.0+cpu` và
+  hỏi thêm `https://download.pytorch.org/whl/<nhãn>` cho nhãn kiểu PyTorch (`cpu`, `cuNNN`, `rocm…`,
+  `xpu`); nhãn khác để cho `pip.conf` của container.
 - **`pull` bỏ cuộc sau một lần đứt mạng** (TEST_HEAVY trên Mac: layer JDK của `eclipse-temurin:21-jdk`,
   `download failed (HTTP 0)`). Trước đây đứt một lần là xoá phần đã tải, thử lại từ đầu một lần rồi thôi.
   Nay tải tiếp từ chỗ đứt (`curl -C -`), tối đa 4 lần, nghỉ 2/4/6 s; lỗi HTTP thật (4xx trừ 429) dừng ngay.
