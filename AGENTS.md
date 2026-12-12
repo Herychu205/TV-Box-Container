@@ -14,6 +14,21 @@
 > · ship container 2 chiều laptop↔box · demo ML hai chiều · CI GitHub xanh, hardware-test chạy trên box khi tag release (hoặc `workflow_dispatch`);
 > việc còn lại: soak xong + Ctrl-C 20 lần + tag/release v2.2.0.
 
+## 0. Bản tối giản (branch `toi-gian`, 2026-12-12) — đọc trước mục 5
+
+Theo yêu cầu "giữ lại càng ít càng key càng tốt", các lệnh sau **đã bị xoá khỏi binary**: `docker`
+(facade), `sdk`, `init`, `oci-run`, `service`, `metrics` (+ journald event), `watchdog` (lệnh
+`/dev/watchdog`; watchdog `--disk`/`--health-cmd` của `run` vẫn giữ), `export`/`import`, `load`/`save`,
+kiểm chữ ký (`pull --sig`, `import --verify`), `--seccomp=strict` (5 file `seccomp_strict_*.c` +
+`generate_seccomp.py`), catalog trong menu. Gõ các lệnh đó sẽ in `not part of this build`.
+Thư mục/script đã xoá: `catalog/`, `recipes/`, `demo-cross-ship/`, `TEST_10_SUBAGENT/`, `profiles/`,
+`build/tests/fixtures/`, `smoke-sdk.sh`, `smoke-docker.sh`, `test-claims.sh`, `ci-enter-repro.sh`.
+**Giữ nguyên:** menu + wizard (P0 `help`/`wizard --help`), run/ps/stats/logs/stop/rm/start/shell/exec/cp/
+inspect/gc, pull (registry, `--offline=DIR`, profile), images/rmi, build, ship (+ shipwheel), check.
+Test: `test.sh` còn 146 case `t` (load → `pull --offline=DIR`), `test-compat.sh` bỏ khối facade,
+`smoke-ui.sh` **28/0/0**. **Chưa chạy lại trên box** sau khi tối giản. Các mục bên dưới là lịch sử
+trước khi tối giản: chỗ nào nhắc lệnh đã xoá thì bỏ qua.
+
 ## 1. Thứ tự đọc (khoảng 25 phút)
 
 1. `README.md` — một trang tổng quan.
@@ -39,14 +54,11 @@ build/Makefile       make / make tools / make deploy BOX=… SSHPASS_FILE=… / 
 build/test.sh        204 case, phải xanh trước mọi PR (cần box + root)
 build/local-test.sh  chạy test.sh trên host Linux thường (cần root + /bin/busybox)
 build/test-compat.sh 14 case --device/bind file/:ro/gid/facade (cần root + /dev thật)
-build/smoke-sdk.sh   11 check sdk init/pack, không cần root/box — chạy cả trên CI
-build/smoke-docker.sh 23 check dịch flag `docker run --dry-run`, không cần root/box/image
 build/smoke-ui.sh    10 check help/menu/setup (menu test qua pty `script`), không cần root
 build/soak.sh        ITER=… (24 h ≈ ITER=117000), kiểm rò cgroup/mount/state
 build/bench.sh       độ trễ + so sánh Docker
 build/release.sh     tarball + SHA256SUMS, version đọc từ src/main.c
-profiles/            4 defconfig Buildroot + build.sh [--clean] (kiểm dung lượng trước build)
-.github/workflows/   CI 4 arch musl + smoke-sdk/smoke-docker (push/PR) + local-test + release theo tag
+.github/workflows/   CI 4 arch musl + smoke-ui (push/PR) + local-test + release theo tag
 progress/            lịch sử + bằng chứng
 ```
 
@@ -66,7 +78,7 @@ Phụ thuộc hai chiều duy nhất là qua `common.h`.
 
 ```bash
 cd build && make clean && make && make tools          # phải 0 warning
-bash smoke-sdk.sh && bash smoke-docker.sh && bash smoke-ui.sh   # không cần root/box/image
+bash smoke-ui.sh                                  # không cần root/box/image
 
 # deploy (cần BOX và SSHPASS_FILE trong env, không ghi ra repo)
 make deploy BOX=<IP_BOX> SSHPASS_FILE=<file>

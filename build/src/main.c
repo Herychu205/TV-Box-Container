@@ -1,4 +1,4 @@
-/* main.c — command dispatch: run/ps/stats/stop/rm/oci-run */
+/* main.c — command dispatch: run/ps/stats/stop/rm/ship/... */
 #include "common.h"
 #include <sys/prctl.h>
 
@@ -8,7 +8,7 @@ static int print_version(int json) {
     if (json)
         printf("{\"version\":\"%s\",\"arch\":\"%s\",\"libc\":\"%s\",\"static\":true,"
                "\"features\":[\"namespaces\",\"cgroup-v2\",\"seccomp\",\"bridge\","
-               "\"registry-pull\",\"ship\",\"metrics\",\"watchdog\"]}\n",
+               "\"registry-pull\",\"build\",\"ship\"]}\n",
                VERSION, MC_ARCH, MC_LIBC);
     else
         printf("minicontainer %s (%s, %s, static)\n", VERSION, MC_ARCH, MC_LIBC);
@@ -35,20 +35,9 @@ static const struct { const char *name, *syn; } commands[] = {
     { "pull",     "pull <image>[:tag]  |  pull <profile> [--url=BASE] [--dest=DIR] [--sha256=SUM]" },
     { "images",   "images [--json]" },
     { "build",    "build -t NAME[:TAG] [-f Dockerfile] CONTEXT" },
-    { "load",     "load <file.tar> [--tag=NAME]" },
-    { "save",     "save <name> -o <file.tar>" },
     { "rmi",      "rmi <name>" },
     { "gc",       "gc [--dry-run] [--all]" },
-    { "init",     "init <dir> [--pip=PKG]... [--base=IMAGE]" },
-    { "export",   "export [--arch=ARCH] <image> -o <bundle>" },
-    { "import",   "import <bundle> [--verify=PUBKEY]" },
     { "ship",     "ship --container <id> -o <file>  |  ship --unpack <file>  |  ship --inspect <file>" },
-    { "docker",   "docker run [Docker flags] IMAGE [command...]" },
-    { "service",  "service create <name> <cmd>...  |  service gc" },
-    { "metrics",  "metrics [--stdout] [--dir=DIR]" },
-    { "watchdog", "watchdog [--pid=PID] [--timeout=30] [--device=PATH]" },
-    { "oci-run",  "oci-run <bundle>" },
-    { "sdk",      "sdk init <dir>  |  sdk pack <dir> [-o OUT] [--force]" },
     { "menu",     "menu        full-screen menu" },
     { "wizard",   "wizard      step-by-step questions" },
     { "setup",    "setup [-y]  check the machine and get a first image" },
@@ -130,7 +119,6 @@ int main(int argc, char **argv) {
         if (argc >= 3 && strcmp(argv[2], "run") == 0) print_run_help(argv[0]);
         else if (argc >= 3 && strcmp(argv[2], "wizard") == 0) print_wizard_help(argv[0]);
         else if (argc >= 3 && strcmp(argv[2], "menu") == 0) print_menu_help(argv[0]);
-        else if (argc >= 3 && strcmp(argv[2], "docker") == 0) print_docker_help(argv[0]);
         else if (idx >= 0 && strcmp(argv[2], "help") != 0)
             printf("Usage: %s %s\n\nAll commands: %s --help\n", argv[0], commands[idx].syn, argv[0]);
         else if (argc >= 3 && strcmp(argv[2], "help") != 0) return unknown_command(argv[0], argv[2]);
@@ -141,8 +129,6 @@ int main(int argc, char **argv) {
         return do_menu(argc, argv);
     if (argc >= 2 && strcmp(argv[1], "setup") == 0)
         return do_setup(argc, argv);
-    if (argc >= 2 && strcmp(argv[1], "docker") == 0)
-        return do_docker(argc, argv);
     if (argc >= 2 && strcmp(argv[1], "wizard") == 0)
         return do_wizard(argc, argv);
     if (argc >= 2 && strcmp(argv[1], "check") == 0) {
@@ -152,19 +138,6 @@ int main(int argc, char **argv) {
             else { fprintf(stderr, "Usage: %s check [--json]\n", argv[0]); return 1; }
         }
         return do_check(json);
-    }
-    /* `metrics` alone writes to the default directory; a bare `watchdog` stays
-     * a usage error on purpose (it would arm /dev/watchdog with no PID to watch). */
-    if ((argc >= 3 && (strcmp(argv[1], "watchdog") == 0 || strcmp(argv[1], "metrics") == 0))
-        || (argc == 2 && strcmp(argv[1], "metrics") == 0)) {
-        if (strcmp(argv[1], "watchdog") == 0) return do_watchdog(argc, argv);
-        return do_metrics(argc, argv);
-    }
-    if (argc >= 3 && strcmp(argv[1], "sdk") == 0)
-        return do_sdk(argc, argv);
-    if (argc >= 2 && strcmp(argv[1], "sdk") == 0) {
-        fprintf(stderr, "Usage: %s sdk init <dir> [flags]  |  sdk pack <dir> [-o OUT] [--force]\n", argv[0]);
-        return 1;
     }
     if (argc >= 2 && strcmp(argv[1], "stats") == 0) {
         int json = 0;
@@ -182,16 +155,6 @@ int main(int argc, char **argv) {
             if (strcmp(argv[i], "--json") == 0) json = 1;
             else { fprintf(stderr, "Usage: %s ps [--json]\n", argv[0]); return 1; }
         return do_ps(json);
-    }
-    if (argc >= 2 && strcmp(argv[1], "export") == 0)
-        return do_export_multi(argc, argv);
-    if (argc >= 3 && strcmp(argv[1], "import") == 0) {
-        const char *key = NULL;
-        for (int i = 3; i < argc; i++) {
-            if (strncmp(argv[i], "--verify=", 9) == 0) key = argv[i] + 9;
-            else if (strcmp(argv[i], "--verify") == 0 && i + 1 < argc) key = argv[++i];
-        }
-        return do_import(argv[2], key);
     }
     if (argc >= 2 && strcmp(argv[1], "ship") == 0) {
         const char *id = NULL, *out = NULL, *unpack = NULL, *inspect = NULL;
@@ -221,12 +184,6 @@ int main(int argc, char **argv) {
                 argv[0], argv[0], argv[0], argv[0]);
         return 1;
     }
-    if (argc >= 3 && strcmp(argv[1], "init") == 0)
-        return do_init(argc, argv);
-    if (argc >= 2 && strcmp(argv[1], "init") == 0) {
-        fprintf(stderr, "Usage: %s init <dir> [--pip=PKG]... [--base=IMAGE]\n", argv[0]);
-        return 1;
-    }
     if (argc >= 2 && strcmp(argv[1], "build") == 0)
         return do_build(argc, argv);
     if (argc >= 2 && strcmp(argv[1], "images") == 0) {
@@ -236,28 +193,6 @@ int main(int argc, char **argv) {
             else { fprintf(stderr, "Usage: %s images [--json]\n", argv[0]); return 1; }
         }
         return do_images(json);
-    }
-    if (argc >= 2 && strcmp(argv[1], "load") == 0) {
-        const char *file = NULL, *tag = NULL;
-        for (int i = 2; i < argc; i++) {
-            if (strncmp(argv[i], "--tag=", 6) == 0) tag = argv[i] + 6;
-            else if (strcmp(argv[i], "--tag") == 0 && i + 1 < argc) tag = argv[++i];
-            else if (!file) file = argv[i];
-            else { fprintf(stderr, "Usage: %s load <file.tar> [--tag=NAME]\n", argv[0]); return 1; }
-        }
-        if (!file) { fprintf(stderr, "Usage: %s load <file.tar> [--tag=NAME]\n", argv[0]); return 1; }
-        return img_load(file, tag);
-    }
-    if (argc >= 3 && strcmp(argv[1], "save") == 0) {
-        const char *out = NULL;
-        for (int i = 3; i < argc; i++) {
-            if (strncmp(argv[i], "-o", 2) == 0) {
-                if (argv[i][2]) out = argv[i] + 2;
-                else if (i + 1 < argc) out = argv[++i];
-            } else if (strncmp(argv[i], "--output=", 9) == 0) out = argv[i] + 9;
-        }
-        if (!out) { fprintf(stderr, "Usage: %s save <name> -o <file.tar>\n", argv[0]); return 1; }
-        return img_save(argv[2], out);
     }
     if (argc == 3 && strcmp(argv[1], "rmi") == 0)
         return do_rmi(argv[2]);
@@ -309,13 +244,6 @@ int main(int argc, char **argv) {
         if (!nid) { fprintf(stderr, "Usage: %s rm [-f] <id>...\n", argv[0]); return 1; }
         for (int i = 0; i < nid; i++) if (do_rm(ids[i], force) != 0) rc = 1;
         return rc;
-    }
-    if (argc >= 3 && strcmp(argv[1], "oci-run") == 0) {
-        static char *av[40];
-        int an = oci_to_argv(argv[2], av, 39);
-        if (an < 0) return 1;
-        argc = an;
-        argv = av;
     }
     if (argc >= 3 && strcmp(argv[1], "inspect") == 0) {
         int json = 0;
@@ -373,11 +301,6 @@ int main(int argc, char **argv) {
         fprintf(stderr, "Usage: %s shell <id> [command...]   (interactive shell inside)\n", argv[0]);
         return 1;
     }
-    if (argc >= 3 && strcmp(argv[1], "service") == 0 && strcmp(argv[2], "gc") == 0)
-        return do_service_gc();
-    if (argc >= 2 && strcmp(argv[1], "service") == 0 && argc >= 4 && strcmp(argv[2], "create") == 0) {
-        return do_service_create(argc, argv);
-    }
     if (argc >= 3 && strcmp(argv[1], "pull") == 0)
         return do_pull(argc, argv);
     if (argc >= 2 && strcmp(argv[1], "pull") == 0) {
@@ -393,26 +316,28 @@ int main(int argc, char **argv) {
         print_run_help(argv[0]);
         return 1;
     }
+    /* Commands removed to keep the runtime small: say so instead of falling
+     * through to `run` and complaining about --rootfs. */
+    static const char *const gone[] = {
+        "update", "compose", "docker", "sdk", "init", "oci-run", "service", "metrics",
+        "watchdog", "export", "import", "load", "save", NULL
+    };
+    for (int g = 0; argc >= 2 && gone[g]; g++) {
+        if (strcmp(argv[1], gone[g]) != 0) continue;
+        fprintf(stderr,
+                "minicontainer: `%s` is not part of this build (removed to keep it small).\n"
+                "  - several services:       start one container each with `run -d`\n"
+                "  - make an image:          `build -t NAME DIR` (a Dockerfile)\n"
+                "  - move an app to a box:   `ship --container ID -o FILE` (menu: Ship)\n", argv[1]);
+        return 1;
+    }
     /* A word that is not `run` and not an option: either a known command that
      * is missing its arguments, or a typo. Options first (`--ram=… CMD`) keep the
      * old implicit-run form working. */
-    if (argc >= 2 && argv[1][0] != '-' && strcmp(argv[1], "run") != 0
-        && strcmp(argv[1], "update") != 0 && strcmp(argv[1], "compose") != 0) {
+    if (argc >= 2 && argv[1][0] != '-' && strcmp(argv[1], "run") != 0) {
         int idx = find_command(argv[1]);
         if (idx >= 0) return command_needs_args(argv[0], idx);
         return unknown_command(argv[0], argv[1]);
-    }
-    /* Two commands were deliberately removed in 2.2.0; say so instead of
-     * falling through to `run` and complaining about --rootfs. */
-    if (argc >= 2 && (strcmp(argv[1], "update") == 0 || strcmp(argv[1], "compose") == 0)) {
-        fprintf(stderr,
-                "minicontainer: `%s` is not part of this build.\n"
-                "  A/B rootfs updates and the compose subset were removed in 2.2.0.\n"
-                "  - update the binary:      the menu entry `Update` (or install.sh)\n"
-                "  - several services:       start one container each with `run -d`,\n"
-                "                            or use `docker run ...` (the facade translates flags)\n"
-                "  - move an app to a box:   `export --arch=...` / `import` (menu: Ship)\n", argv[1]);
-        return 1;
     }
     struct cfg c = { .ram = -1, .cpu = -1, .pids = 64, .io = -1, .max_disk = -1, .detach = 0, .name = NULL,
                      .rootfs = NULL, .image = NULL,

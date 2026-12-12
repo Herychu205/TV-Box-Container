@@ -17,12 +17,6 @@ echo "=== prerequisite ==="
 for f in "$MC" "$BR/bin/busybox" "$ALP/bin/busybox" "$BR/bomb" "$BR/breakout"; do
   [ -e "$f" ] || { echo "MISSING: $f"; exit 1; }
 done
-# Fixture chu ky phai co san: thieu no thi test chu ky that bai, va cac test phu dinh
-# (goi bi sua / thieu .sig) se PASS oan. Dung im lang, bao ro roi thoat.
-FXCHK=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)/tests/fixtures
-for f in "$FXCHK/test.pub" "$FXCHK/signed-rootfs.tar.gz" "$FXCHK/signed-rootfs.tar.gz.sig"; do
-  [ -e "$f" ] || { echo "MISSING: $f (copy the tests/fixtures directory along with test.sh)"; exit 1; }
-done
 echo ok
 cleanup() {
   for m in $(mount | grep -oE "${BR}[0-9]*"); do umount -l "$m" 2>/dev/null; done
@@ -143,17 +137,6 @@ sleep 1
 wait $SIGNAL_PID 2>/dev/null
 sleep 1
 cleanup 2>/dev/null
-echo "=== OCI subset warning test ==="
-mkdir -p /tmp/oci-test/rootfs 2>/dev/null
-cp -a $BR/* /tmp/oci-test/rootfs/ 2>/dev/null
-chmod 1777 /tmp/oci-test/rootfs/tmp 2>/dev/null
-echo '{"ociVersion":"1.0.0","hostname":"test","process":{"args":["/bin/echo","OCI_OK"]},"root":{"path":"rootfs"},"linux":{"resources":{"memory":{"limit":31457280}}},"mounts":[{"destination":"/tmp","type":"tmpfs"}]}' > /tmp/oci-test/config.json
-if $MC oci-run /tmp/oci-test 2>&1 | grep -q "OCI_OK"; then
-    echo "PASS: OCI bundle runs (mounts warning expected above)"; PASS=$((PASS+1))
-else
-    echo "FAIL: OCI bundle failed"; FAIL=$((FAIL+1))
-fi
-rm -rf /tmp/oci-test 2>/dev/null
 echo "=== JSON output test ==="
 $MC run -d --name jsontest --rootfs $BR /bin/sleep 10 >/dev/null 2>&1
 if $MC ps --json 2>&1 | grep -q '"status"' && $MC ps --json 2>&1 | grep -q '"pid"' && $MC ps --json 2>&1 | grep -q '"command"'; then
@@ -321,29 +304,10 @@ else
   skip "real pull profile (missing $IMG/web-proxy-rootfs.tar.gz)" 3
 fi
 rm -rf $PD $WPDEST
-echo "=== sdk init/pack ==="
-SD=/tmp/mcsdk; rm -rf $SD; mkdir -p $SD/dist
-t "sdk init: creates the skeleton" sh -c "$MC sdk init $SD/proj --profile=base-mini >/dev/null && [ -f $SD/proj/mc.conf ] && [ -d $SD/proj/rootfs ]"
-t "sdk init: mc.conf has the 32M default" grep -q '^ram=32M' $SD/proj/mc.conf
-t "sdk init: rejects a non-empty directory" sh -c "! $MC sdk init $SD/proj >/dev/null 2>&1"
-cp -a $BR/. $SD/proj/rootfs/ 2>/dev/null
-mkdir -p $SD/proj/rootfs/usr/bin
-ln -sf ../../bin/sh $SD/proj/rootfs/usr/bin/mc-rel   # tuong doi, van trong rootfs: hop le
-t "sdk pack: creates tar.gz + .sha256" sh -c "$MC sdk pack $SD/proj -o $SD/dist/proj-rootfs.tar.gz >/dev/null && [ -f $SD/dist/proj-rootfs.tar.gz.sha256 ]"
-t "sdk pack: every member is a relative path" sh -c "[ \$(tar -tzf $SD/dist/proj-rootfs.tar.gz | grep -c '^/') -eq 0 ]"
-t "sdk pack: keeps the execute bit" sh -c "tar -tzvf $SD/dist/proj-rootfs.tar.gz | grep -q '^-rwx.*bin/busybox'"
-t "sdk pack: sha256 khop" sh -c "cd $SD/dist && sha256sum -c proj-rootfs.tar.gz.sha256 >/dev/null"
-t "sdk pack: refuses to overwrite without --force" sh -c "! $MC sdk pack $SD/proj -o $SD/dist/proj-rootfs.tar.gz >/dev/null 2>&1"
-ln -sf ../../etc/passwd $SD/proj/rootfs/escape
-t "sdk pack: rejects a symlink escaping root" sh -c "! $MC sdk pack $SD/proj -o $SD/dist/x-rootfs.tar.gz >/dev/null 2>&1"
-rm -f $SD/proj/rootfs/escape
-t "sdk -> pull -> run (round-trip)" sh -c "$MC pull proj --url=$SD/dist --dest=$SD/round --force >/dev/null 2>&1 && $MC run --rootfs $SD/round /bin/sh -c 'echo ok' | grep -q ok"
 echo "=== P0: check + arch guard + manifest ==="
 t "check: exit 0 on a machine that meets the requirements" $MC check
 t "check --json: all items present, exit 0" sh -c "$MC check --json | grep -q '\"cgroup v2\"' && $MC check --json | grep -q '\"arch\"'"
 ARCH=$(uname -m)
-t "sdk pack: manifest carries the right arch" sh -c "$MC sdk pack $SD/proj -o $SD/dist/m-rootfs.tar.gz --force >/dev/null && grep -q '\"arch\": \"$ARCH\"' $SD/dist/m-rootfs.tar.gz.manifest.json"
-t "sdk pack: manifest sha256 khop file" sh -c "cd $SD/dist && grep -q \"\$(sha256sum m-rootfs.tar.gz | cut -d' ' -f1)\" m-rootfs.tar.gz.manifest.json"
 P0D=/tmp/mcp0; rm -rf $P0D; mkdir -p $P0D/foreign/bin
 printf '\177ELF' > $P0D/foreign/bin/sh
 dd if=/dev/zero bs=1 count=14 >> $P0D/foreign/bin/sh 2>/dev/null
@@ -390,20 +354,7 @@ t "pull: rejects a device node" sh -c "! $MC pull base-mini --url=$EV/dev --dest
 t "pull: rejects a fifo" sh -c "! $MC pull base-mini --url=$EV/fifo --dest=$EV/out2 >/dev/null 2>&1"
 t "pull: rejects a symlink escaping the rootfs" sh -c "! $MC pull base-mini --url=$EV/sym --dest=$EV/out3 >/dev/null 2>&1"
 rm -rf $EV
-echo "=== P0.6: package signatures ==="
-FX=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)/tests/fixtures
-SG=/tmp/mcsig; rm -rf $SG; mkdir -p $SG/ok $SG/bad
-cp $FX/signed-rootfs.tar.gz $SG/ok/base-mini-rootfs.tar.gz
-cp $FX/signed-rootfs.tar.gz.sig $SG/ok/base-mini-rootfs.tar.gz.sig
-cp $FX/signed-rootfs.tar.gz $SG/bad/base-mini-rootfs.tar.gz
-cp $FX/signed-rootfs.tar.gz.sig $SG/bad/base-mini-rootfs.tar.gz.sig
-printf x >> $SG/bad/base-mini-rootfs.tar.gz
-t "pull: a valid signature is accepted" sh -c "$MC pull base-mini --url=$SG/ok --dest=$SG/out1 --sig=$FX/test.pub >/dev/null 2>&1"
-t "pull: a modified package is rejected" sh -c "! $MC pull base-mini --url=$SG/bad --dest=$SG/out2 --sig=$FX/test.pub >/dev/null 2>&1"
-rm -f $SG/ok/base-mini-rootfs.tar.gz.sig
-t "pull: missing .sig is rejected" sh -c "! $MC pull base-mini --url=$SG/ok --dest=$SG/out3 --require-signature --sig=$FX/test.pub >/dev/null 2>&1"
-rm -rf $SG
-echo "=== P1: image store (load/images/rmi/save) ==="
+echo "=== P1: image store (pull --offline/images/rmi) ==="
 IW=/tmp/mcimg; rm -rf $IW; mkdir -p $IW/src1/dir $IW/src2/dir $IW/arch/blobs/sha256
 echo a > $IW/src1/dir/a.txt
 echo b > $IW/src1/dir/b.txt
@@ -419,15 +370,12 @@ printf '{"architecture":"%s","os":"linux","config":{"Cmd":["/bin/sh"],"Env":["PA
 HC=$(sha256sum $IW/arch/config.json | cut -d' ' -f1)
 cp $IW/arch/config.json $IW/arch/blobs/sha256/$HC
 printf '[{"Config":"blobs/sha256/%s","RepoTags":["whiteout-test:1"],"Layers":["blobs/sha256/%s","blobs/sha256/%s"]}]' "$HC" "$H1" "$H2" > $IW/arch/manifest.json
-tar -cf $IW/wh.tar -C $IW/arch .
-t "load: reads a docker-save archive" sh -c "$MC load $IW/wh.tar >/dev/null && $MC images | grep -q whiteout-test-1"
-t "load: applies layers + whiteouts correctly" sh -c "[ -f $MC_IMG_BASE/images/whiteout-test-1/rootfs/dir/a.txt ] && [ -f $MC_IMG_BASE/images/whiteout-test-1/rootfs/dir/c.txt ] && [ ! -e $MC_IMG_BASE/images/whiteout-test-1/rootfs/dir/b.txt ]"
-t "load: config Env/Cmd is extracted" sh -c "grep -q 'PATH=/bin' $MC_IMG_BASE/images/whiteout-test-1/env && tr '\\0' ' ' < $MC_IMG_BASE/images/whiteout-test-1/argv | grep -q '/bin/sh'"
+t "pull --offline: reads a docker-save tree" sh -c "$MC pull --offline=$IW/arch >/dev/null && $MC images | grep -q whiteout-test-1"
+t "pull --offline: applies layers + whiteouts correctly" sh -c "[ -f $MC_IMG_BASE/images/whiteout-test-1/rootfs/dir/a.txt ] && [ -f $MC_IMG_BASE/images/whiteout-test-1/rootfs/dir/c.txt ] && [ ! -e $MC_IMG_BASE/images/whiteout-test-1/rootfs/dir/b.txt ]"
+t "pull --offline: config Env/Cmd is extracted" sh -c "grep -q 'PATH=/bin' $MC_IMG_BASE/images/whiteout-test-1/env && tr '\\0' ' ' < $MC_IMG_BASE/images/whiteout-test-1/argv | grep -q '/bin/sh'"
 t "images --json is valid" sh -c "$MC images --json | grep -q '\"name\":\"whiteout-test-1\"'"
 printf 'x' >> $IW/arch/blobs/sha256/$H2
-tar -cf $IW/bad.tar -C $IW/arch .
-t "load: wrong digest is rejected" sh -c "! $MC load $IW/bad.tar >/dev/null 2>&1"
-t "save -> rmi -> load round-trip" sh -c "$MC save whiteout-test-1 -o $IW/rt.tar >/dev/null && $MC rmi whiteout-test-1 >/dev/null && $MC load $IW/rt.tar >/dev/null && [ -f $MC_IMG_BASE/images/whiteout-test-1/rootfs/dir/a.txt ]"
+t "pull --offline: wrong digest is rejected" sh -c "! $MC pull --offline=$IW/arch >/dev/null 2>&1"
 $MC rmi whiteout-test-1 >/dev/null 2>&1
 rm -rf $IW
 II=/tmp/mcimg2; rm -rf $II; mkdir -p $II/arch/blobs/sha256
@@ -439,30 +387,11 @@ printf '{"architecture":"%s","os":"linux","config":{"Cmd":["/bin/sh"],"Env":["PA
 HC=$(sha256sum $II/arch/config.json | cut -d' ' -f1)
 cp $II/arch/config.json $II/arch/blobs/sha256/$HC
 printf '[{"Config":"blobs/sha256/%s","RepoTags":["busybox-local:1"],"Layers":["blobs/sha256/%s"]}]' "$HC" "$HL" > $II/arch/manifest.json
-tar -cf $II/img.tar -C $II/arch .
-t "run --image: runs from the image store" sh -c "$MC load $II/img.tar >/dev/null && $MC run --image=busybox-local-1 /bin/sh -c 'echo img-ok' | grep -q img-ok"
+t "run --image: runs from the image store" sh -c "$MC pull --offline=$II/arch >/dev/null && $MC run --image=busybox-local-1 /bin/sh -c 'echo img-ok' | grep -q img-ok"
 t "run --image: image Env is applied" sh -c "$MC run --image=busybox-local-1 /bin/sh -c 'echo \$PATH' | grep -q '/bin:/sbin'"
-echo "=== P1.8: export/import bundle ==="
-XB=/tmp/mcxb; rm -rf $XB; mkdir -p $XB/m
-t "export: creates bundle + .sha256" sh -c "$MC export busybox-local-1 -o $XB/b.tgz >/dev/null && [ -s $XB/b.tgz ] && [ -s $XB/b.tgz.sha256 ]"
-t "export: manifest has name/arch/sha256" sh -c "tar -xzf $XB/b.tgz -C $XB/m ./manifest.json && grep -q '\"name\": \"busybox-local-1\"' $XB/m/manifest.json && grep -q '\"sha256\": \"[0-9a-f]\\{64\\}\"' $XB/m/manifest.json"
-t "export: .sha256 khop bundle" sh -c "cd $XB && sha256sum -c b.tgz.sha256 >/dev/null"
-t "import: round-trip sau rmi" sh -c "$MC rmi busybox-local-1 >/dev/null && $MC import $XB/b.tgz >/dev/null && $MC run --image=busybox-local-1 /bin/sh -c 'echo back' | grep -qx back"
-t "import: a modified bundle is rejected" sh -c "mkdir -p $XB/t && tar -xzf $XB/b.tgz -C $XB/t && echo junk >> $XB/t/image.tar && tar -czf $XB/bad.tgz -C $XB/t . && ! $MC import $XB/bad.tgz >/dev/null 2>&1"
-t "import --verify: missing .sig is rejected" sh -c "! $MC import $XB/b.tgz --verify=$FX/test.pub >/dev/null 2>&1"
-t "import --verify: wrong sig is rejected" sh -c "cp $FX/signed-rootfs.tar.gz.sig $XB/b.tgz.sig && ! $MC import $XB/b.tgz --verify=$FX/test.pub >/dev/null 2>&1"
-rm -rf $XB
-echo "=== P1.8b: multi-arch export/import bundle ==="
+echo "=== P1.8c: build records base + delta (what ship carries) ==="
 HOSTARCH=$(uname -m)
 OTHERARCH=$([ "$HOSTARCH" = x86_64 ] && echo aarch64 || echo x86_64)
-MA=/tmp/mcma; rm -rf $MA; mkdir -p $MA
-printf 'FROM busybox-local:1\nCOPY f /f\n' > $MA/Dockerfile
-echo ma > $MA/f
-t "multi export: bundle has 2 variants" sh -c "$MC build -t ma-native:1 $MA >/dev/null && $MC build -t ma-foreign:1 --platform=linux/$OTHERARCH $MA >/dev/null && $MC export --arch=$HOSTARCH ma-native-1 ma-foreign-1 -o $MA/multi.tgz >/dev/null && tar -tzf $MA/multi.tgz | grep -q multiarch.json && tar -tzf $MA/multi.tgz | grep -q '$OTHERARCH.tar' && [ \"\$(tar -tzf $MA/multi.tgz | grep -c '^[.]/img-')\" -eq 0 ]"
-t "multi import: picks this machine's arch" sh -c "$MC rmi ma-native-1 >/dev/null; $MC rmi ma-foreign-1 >/dev/null; $MC import $MA/multi.tgz >/dev/null && grep -qx 'arch=$HOSTARCH' $MC_IMG_BASE/images/ma-native-1/meta && $MC run --image=ma-native-1 /bin/sh -c 'echo multi-ok' | grep -qx multi-ok"
-$MC rmi ma-native-1 >/dev/null 2>&1; $MC rmi ma-foreign-1 >/dev/null 2>&1
-rm -rf $MA
-echo "=== P1.8c: normalize xuyen arch bang delta ==="
 NA=/tmp/mcnorm; rm -rf $NA; mkdir -p $NA
 load_as() {
  local rf="$1" ar="$2" tag="$3" d="$4"
@@ -472,10 +401,8 @@ load_as() {
  printf '{"architecture":"%s","os":"linux","config":{"Cmd":["/bin/sh"],"Env":["PATH=/bin:/sbin"]}}' "$ar" > "$d/config.json"
  local hc; hc=$(sha256sum "$d/config.json" | cut -d' ' -f1); cp "$d/config.json" "$d/blobs/sha256/$hc"
  printf '[{"Config":"blobs/sha256/%s","RepoTags":["%s"],"Layers":["blobs/sha256/%s"]}]' "$hc" "$tag" "$h" > "$d/manifest.json"
- tar -cf "$d.tar" -C "$d" .
- "$MC" load "$d.tar" >/dev/null
+ "$MC" pull --offline="$d" >/dev/null
 }
-t "export --arch=<host> keeps a plain bundle" sh -c "$MC export --arch=$HOSTARCH busybox-local-1 -o $NA/same.tgz >/dev/null && mkdir -p $NA/same && tar -xzf $NA/same.tgz -C $NA/same && [ ! -e $NA/same/multiarch.json ]"
 $MC rmi normbase-1 >/dev/null 2>&1
 load_as "$BR" "$OTHERARCH" "normbase:1" "$NA/fbase"
 mkdir -p $NA/ctx/bin
@@ -483,16 +410,7 @@ printf 'FROM normbase:1\nCOPY app.txt /app/app.txt\nCOPY bin/ /app/bin/\nCMD ["/
 echo from-app > $NA/ctx/app.txt
 printf '#!/bin/sh\necho tool\n' > $NA/ctx/bin/tool; chmod 750 $NA/ctx/bin/tool
 t "build: writes base + delta A for COPY" sh -c "$MC build --no-cache -t normapp:1 $NA/ctx >/dev/null && grep -qx base=normbase:1 $MC_IMG_BASE/images/normapp-1/meta && grep -qx 'A app/app.txt' $MC_IMG_BASE/images/normapp-1/delta && grep -qx 'A app/bin/tool' $MC_IMG_BASE/images/normapp-1/delta && [ -x $MC_IMG_BASE/images/normapp-1/rootfs/app/bin/tool ]"
-$MC rmi normbase-1 >/dev/null 2>&1
-load_as "$BR" "$HOSTARCH" "normbase:1" "$NA/hbase"
-t "normalize: emits 2 variants + multiarch.json" sh -c "$MC export --arch=$HOSTARCH normapp:1 -o $NA/norm.tgz >/dev/null && tar -tzf $NA/norm.tgz | grep -q multiarch.json && tar -tzf $NA/norm.tgz | grep -q $HOSTARCH.tar && tar -tzf $NA/norm.tgz | grep -q $OTHERARCH.tar && tar -xOf $NA/norm.tgz ./multiarch.json | grep -q '\"arch\":\"$HOSTARCH\"'"
-t "normalize: target variant has app + correct base" sh -c "mkdir -p $NA/t $NA/t/img && tar -xzf $NA/norm.tgz -C $NA/t ./$HOSTARCH.tar && tar -xf $NA/t/$HOSTARCH.tar -C $NA/t/img && tar -xf $NA/t/img/image.tar -C $NA/t/img && grep -qx from-app $NA/t/img/rootfs/app/app.txt && [ -x $NA/t/img/rootfs/app/bin/tool ] && grep -qx arch=$HOSTARCH $NA/t/img/meta && grep -qx base=normbase:1 $NA/t/img/meta"
-t "normalize: import picks the right variant and runs" sh -c "$MC rmi normapp-1 >/dev/null 2>&1; $MC import $NA/norm.tgz > $NA/imp.log && grep -q 'selected the $HOSTARCH variant' $NA/imp.log && grep -qx arch=$HOSTARCH $MC_IMG_BASE/images/normapp-1/meta && $MC run --image=normapp-1 /bin/sh -c 'cat /app/app.txt' | grep -qx from-app"
-t "normalize: missing base gives the right error" sh -c "! $MC export --arch=$OTHERARCH busybox-local-1 -o $NA/nobase.tgz > $NA/nobase.log 2>&1 && grep -qx 'export: can not normalize without base; add --base=REF' $NA/nobase.log"
-$MC rmi normbase-1 >/dev/null 2>&1
-load_as "$BR" "$OTHERARCH" "normbase:1" "$NA/bbase"
-t "normalize: --base rescues an image without delta" sh -c "$MC export --arch=$OTHERARCH --base=normbase:1 busybox-local-1 -o $NA/base.tgz > $NA/base.log 2>&1 && grep -q 'warning: image has no delta' $NA/base.log && [ -s $NA/base.tgz ]"
-$MC rmi normbase-1 >/dev/null 2>&1
+$MC rmi normapp-1 >/dev/null 2>&1; $MC rmi normbase-1 >/dev/null 2>&1
 rm -rf $NA
 echo "=== P2: pull from a registry + --platform ==="
 if curl -sS -m 10 -o /dev/null https://registry-1.docker.io/v2/ 2>/dev/null; then
@@ -503,8 +421,6 @@ if curl -sS -m 10 -o /dev/null https://registry-1.docker.io/v2/ 2>/dev/null; the
 else
   skip "P2 registry (no network)" 4
 fi
-t "pull --offline: installs from an OCI layout on disk" sh -c "$MC save busybox-local-1 -o /tmp/mc-off.tgz >/dev/null && rm -rf /tmp/mc-off && mkdir /tmp/mc-off && tar -xf /tmp/mc-off.tgz -C /tmp/mc-off && $MC rmi busybox-local-1 >/dev/null && $MC pull --offline=/tmp/mc-off >/dev/null && $MC images | grep -q '^busybox-local-1'"
-rm -rf /tmp/mc-off /tmp/mc-off.tgz
 AB=/tmp/mcarch; rm -rf $AB; mkdir -p $AB; echo x > $AB/f.txt
 printf 'FROM busybox-local:1\nCOPY f.txt /f.txt\n' > $AB/Dockerfile
 t "build: arch inherited from the base image" sh -c "$MC build -t arch-test:1 $AB >/dev/null && grep -qx 'arch=$(uname -m)' $MC_IMG_BASE/images/arch-test-1/meta"
@@ -557,13 +473,6 @@ else
   skip "P1.6 --device with a different host gid (no second device with another gid)" 1
 fi
 rm -rf $FB
-t "P1.6 docker facade dry-run translates --device/--entrypoint" sh -c "$MC docker run --dry-run --device=/dev/null --entrypoint=/bin/sh $ALP -c 'echo ok' | grep -q -- '--device /dev/null'"
-t "P1.6 docker facade rejects an unknown flag" sh -c "! $MC docker run --dry-run --privileged $ALP >/dev/null 2>&1"
-OB=/tmp/mcbundle; rm -rf $OB; mkdir -p $OB; cp -a $BR $OB/rootfs
-printf '{"ociVersion":"1.0.2","process":{"args":["/bin/sh","-c","echo C=$(pwd); echo E=$OCIV; echo w >/tmp/mnt/x && cat /tmp/mnt/x"],"env":["OCIV=bundle"],"cwd":"/tmp"},"root":{"path":"rootfs"},"mounts":[{"destination":"/tmp/mnt","type":"tmpfs","source":"tmpfs","options":["size=2M"]}]}' > $OB/config.json
-t "oci-run: env + cwd + mounts[]" sh -c "$MC oci-run $OB | grep -qx C=/tmp && $MC oci-run $OB | grep -qx E=bundle"
-rm -rf $OB
-rm -rf $SD
 echo "=== P3: runtime-spec + CLI parity ==="
 t "P3.1 --ulimit nofile" $MC run --rootfs $BR --ulimit nofile=32:32 /bin/sh -c '[ "$(ulimit -n)" = 32 ]'
 t "P3.1 invalid --ulimit is rejected" sh -c "! $MC run --rootfs $BR --ulimit bogus=1 /bin/true >/dev/null 2>&1"
@@ -618,23 +527,8 @@ t "P3.6 seccomp JSON rejects mount" $MC run --rootfs $BR --seccomp=$SJ /bin/sh -
 t "P3.6 seccomp JSON allows another syscall" sh -c "$MC run --rootfs $BR --seccomp=$SJ /bin/sh -c 'echo sjson' | grep -qx sjson"
 rm -f $SJ
 skip "P3.8 foreign rootfs is refused (emulation is not part of this build)"
-# The A/B update CLI and the compose subset were removed in 2.2.0; only the
-# watchdog and metrics checks below remain from P4.
-UP=/tmp/mcupd$$; rm -rf $UP; mkdir -p $UP
-echo "=== P4: watchdog + metrics ==="
-WD=$UP/watchdog; ( sleep 2 & echo $! > $UP/wdpid; wait ) &
-WT=0; while [ ! -s $UP/wdpid ] && [ $WT -lt 20 ]; do sleep 0.1; WT=$((WT+1)); done
-t "P4.3 watchdog feeds and stops when the PID exits" timeout 10 $MC watchdog --device=$WD --timeout=1 --pid=$(cat $UP/wdpid 2>/dev/null || echo 0)
-ME=metrics$$; $MC run -d --name $ME --rootfs $BR /bin/sleep 30 >/dev/null 2>&1
-sleep 1
-$MC metrics --dir=$UP/metrics >/dev/null 2>&1
-MVER=$($MC --version | cut -d' ' -f2)
-t "P4.4 metrics: up + memory cho container" sh -c "grep -q 'minicontainer_up{id=\"$ME\"} 1' $UP/metrics/minicontainer.prom && grep -q 'minicontainer_memory_bytes{id=\"$ME\"}' $UP/metrics/minicontainer.prom"
-t "P4.4 metrics: info version/arch" grep -q "minicontainer_info{version=\"$MVER\",arch=\"" $UP/metrics/minicontainer.prom
-$MC stop $ME >/dev/null 2>&1; $MC rm $ME >/dev/null 2>&1
-t "P4.4 metrics: --stdout writes no file" sh -c "$MC metrics --stdout | grep -q 'minicontainer_info'"
 t "P0 help/wizard --help" sh -c "$MC help >/tmp/h 2>&1 && head -1 /tmp/h | grep -q '^Usage:' && $MC help run 2>&1 | grep -q '^Examples:' && $MC wizard --help 2>&1 | grep -q 'preset'"
-rm -rf $UP
+t "P0 a removed command says so" sh -c "! $MC export x -o y >/tmp/h 2>&1 && grep -q 'not part of this build' /tmp/h"
 echo "=== P4.7b: ship - one file that runs on more than one CPU ==="
 PT=/tmp/mcport$$; rm -rf $PT; mkdir -p $PT/images/base $PT/state/p1
 cp -a $BR $PT/images/base/rootfs 2>/dev/null
@@ -652,16 +546,6 @@ t "P4.7b ship: the manifest names the CPU it runs on" sh -c "tar xzf $PT/p.tar.g
 t "P4.7b ship: the base image is inside, so unpack needs no network" sh -c "tar tzf $PT/p.tar.gz | grep -q 'container-$(uname -m).tar'"
 t "P4.7b ship: unpack rebuilds the container and keeps its files" sh -c "MC_IMG_BASE=$PT MC_STATE_BASE=$PT/state $MC ship --unpack $PT/p.tar.gz >/dev/null 2>&1 && grep -rqs portable-marker $PT/containers/*/rootfs/opt/app/m.txt"
 rm -rf $PT
-
-echo "=== P4.7: ship - one file in, one file out ==="
-SH=$UP/ship; rm -rf $SH; mkdir -p $SH/images
-cp -a $MC_IMG_BASE/images/busybox-local-1 $SH/images/ 2>/dev/null || cp -a $MC_IMG_BASE/images/alpine-3.19 $SH/images/
-SIMG=$(ls $SH/images | head -1)
-t "P4.7 ship: an image becomes exactly one file" sh -c "MC_IMG_BASE=$SH $MC export $SIMG -o $SH/s.tar.gz >/dev/null && [ -s $SH/s.tar.gz ] && [ \"\$(ls $SH | grep -c '^s.tar.gz\$')\" = 1 ]"
-t "P4.7 ship: the file carries manifest + image (nothing outside)" sh -c "tar -tzf $SH/s.tar.gz | grep -qx './image.tar' && tar -tzf $SH/s.tar.gz | grep -qx './manifest.json'"
-t "P4.7 ship: unpack puts the image back on this machine" sh -c "rm -rf $SH/images/$SIMG && MC_IMG_BASE=$SH $MC import $SH/s.tar.gz >/dev/null && [ -s $SH/images/$SIMG/meta ]"
-t "P4.7 ship: a truncated file is rejected, nothing installed" sh -c "head -c 4096 $SH/s.tar.gz > $SH/bad.tar.gz && ! MC_IMG_BASE=$SH $MC import $SH/bad.tar.gz >/dev/null 2>&1 && [ -s $SH/images/$SIMG/meta ]"
-rm -rf $SH
 
 echo "=== P4.8: enter a container and come back out ==="
 SHID=sh$$; $MC run -d --name $SHID --rootfs $BR /bin/sh -c 'while :; do sleep 1; done' >/dev/null 2>&1

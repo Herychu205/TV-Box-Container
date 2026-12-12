@@ -28,7 +28,7 @@ void namespace_setup_identity(struct cfg *c);
 int namespace_remount_ro(const char *rootfs);
 
 /* Install seccomp filter based on mode:
- * 0 = default deny-list, 1 = strict allow-list, 2 = off. */
+ * 0 = default deny-list, 2 = off, SECCOMP_MODE_PROFILE = an OCI profile. */
 void namespace_install_seccomp(int seccomp_mode, const char *profile);
 void namespace_drop_capabilities(void);
 

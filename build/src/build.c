@@ -760,9 +760,8 @@ int do_build(int argc, char **argv) {
 	}
     write_file(meta, line2);
 
-    /* config.json: OCI-style config, so save/load/export keep CMD and ENV.
-     * Without it "minicontainer save" failed outright on every image built
-     * here (found by build/test-claims.sh C1). */
+    /* config.json: OCI-style config, so the image keeps its CMD and ENV in the
+     * same shape a pulled image has. */
     {
         char cfg[BUF_SIZE_HUGE];
         size_t co = 0;

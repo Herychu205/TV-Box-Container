@@ -136,25 +136,6 @@ static int blob_rel(const char *stage, const char *digest, char *out, size_t n) 
     return access(full, R_OK);
 }
 
-int img_load(const char *file, const char *tag_override) {
-    char stage[] = "/var/tmp/mc-load-XXXXXX";
-    if (!mkdtemp(stage)) {
-        fprintf(stderr, "minicontainer: load: cannot create staging dir: %s\n", strerror(errno));
-        return 1;
-    }
-    char *const tav[] = { "/usr/bin/tar", "-xf", (char *)file, "-C", stage, NULL };
-    if (run_wait(tav) != 0) {
-        fprintf(stderr, "minicontainer: load: cannot unpack %s\n", file);
-        char *const rav[] = { "/usr/bin/rm", "-rf", stage, NULL };
-        run_wait(rav);
-        return 1;
-    }
-    int rc = img_install(stage, tag_override);
-    char *const rav[] = { "/usr/bin/rm", "-rf", stage, NULL };
-    run_wait(rav);
-    return rc;
-}
-
 /* Install an already-unpacked OCI layout / docker-save tree (P2: the registry
  * client downloads blobs straight into this shape, so it never re-tars). */
 int img_install(const char *stage, const char *tag_override) {
@@ -406,83 +387,6 @@ int img_rootfs(const char *name, char *out, size_t n) {
     return access(out, F_OK) == 0 ? 0 : -1;
 }
 
-/* Re-export an image as a docker-save compatible archive (one merged layer).
- * Not byte-identical to the original, but `load` accepts it again. */
-int img_save(const char *name, const char *out) {
-    if (!valid_name(name)) { fprintf(stderr, "invalid image name\n"); return 1; }
-    char dir[PATH_MAX];
-    if (fmt_path(dir, sizeof dir, "%s/images/%s", img_base(), name) < 0 || access(dir, F_OK) != 0) {
-        fprintf(stderr, "no such image '%s'\n", name);
-        return 1;
-    }
-    char stage[] = "/var/tmp/mc-save-XXXXXX";
-    if (!mkdtemp(stage)) { fprintf(stderr, "minicontainer: save: mkdtemp: %s\n", strerror(errno)); return 1; }
-    char blobs[PATH_MAX], rootfs[PATH_MAX], cfg[PATH_MAX];
-    fmt_path(blobs, sizeof blobs, "%s/blobs/sha256", stage);
-    fmt_path(rootfs, sizeof rootfs, "%s/rootfs", dir);
-    fmt_path(cfg, sizeof cfg, "%s/config.json", dir);
-    /* Older images (and images built before 2.2.1) may have no config.json; save
-     * must not fail on them, so write a minimal one next to argv/env. */
-    if (access(cfg, R_OK) != 0) {
-        char mini[BUF_SIZE_MEDIUM];
-        snprintf(mini, sizeof mini, "{\"architecture\":\"%s\",\"os\":\"linux\",\"config\":{}}\n", MC_ARCH);
-        write_file(cfg, mini);
-    }
-    char *const mkd[] = { "/usr/bin/mkdir", "-p", blobs, NULL };
-    if (run_wait(mkd) != 0) { fprintf(stderr, "minicontainer: save: mkdir failed\n"); return 1; }
-
-    char layer[PATH_MAX];
-    fmt_path(layer, sizeof layer, "%s/layer.tar", stage);
-    char *const tav[] = { "/usr/bin/tar", "-cf", layer, "-C", rootfs,
-                          "--numeric-owner", "--xattrs", "--xattrs-include=*", ".", NULL };
-    if (run_wait(tav) != 0) { fprintf(stderr, "minicontainer: save: cannot archive rootfs\n"); return 1; }
-
-    char lhex[65], chex[65];
-    char *const shl[] = { "/usr/bin/sha256sum", layer, NULL };
-    char outbuf[BUF_SIZE_XLARGE];
-    if (run_capture(shl, outbuf, sizeof outbuf) != 0) return 1;
-    memcpy(lhex, outbuf, 64); lhex[64] = 0;
-    char *const shc[] = { "/usr/bin/sha256sum", cfg, NULL };
-    if (run_capture(shc, outbuf, sizeof outbuf) != 0) return 1;
-    memcpy(chex, outbuf, 64); chex[64] = 0;
-
-    char dst[PATH_MAX];
-    fmt_path(dst, sizeof dst, "%s/%s", blobs, lhex);
-    char *const mvl[] = { "/usr/bin/mv", layer, dst, NULL };
-    if (run_wait(mvl) != 0) return 1;
-    fmt_path(dst, sizeof dst, "%s/%s", blobs, chex);
-    char *const cpl[] = { "/usr/bin/cp", cfg, dst, NULL };
-    if (run_wait(cpl) != 0) return 1;
-
-    char tag[BUF_SIZE_MEDIUM] = "";
-    char meta[PATH_MAX], line[BUF_SIZE_MEDIUM];
-    fmt_path(meta, sizeof meta, "%s/meta", dir);
-    FILE *f = fopen(meta, "r");
-    if (f) {
-        while (fgets(line, sizeof line, f)) {
-            char *nl = strchr(line, '\n'); if (nl) *nl = 0;
-            if (strncmp(line, "tag=", 4) == 0) snprintf(tag, sizeof tag, "%s", line + 4);
-        }
-        fclose(f);
-    }
-    if (!tag[0]) snprintf(tag, sizeof tag, "%s:latest", name);
-
-    char mpath[PATH_MAX];
-    fmt_path(mpath, sizeof mpath, "%s/manifest.json", stage);
-    char mb[BUF_SIZE_XLARGE];
-    snprintf(mb, sizeof mb,
-             "[{\"Config\":\"blobs/sha256/%s\",\"RepoTags\":[\"%s\"],\"Layers\":[\"blobs/sha256/%s\"]}]\n",
-             chex, tag, lhex);
-    write_file(mpath, mb);
-
-    char *const tav2[] = { "/usr/bin/tar", "-cf", (char *)out, "-C", stage, ".", NULL };
-    int rc = run_wait(tav2);
-    char *const rav[] = { "/usr/bin/rm", "-rf", stage, NULL };
-    run_wait(rav);
-    if (rc != 0) { fprintf(stderr, "minicontainer: save: cannot write %s\n", out); return 1; }
-    printf("save: %s -> %s\n", name, out);
-    return 0;
-}
 
 int do_images(int json) {
     char base[PATH_MAX];

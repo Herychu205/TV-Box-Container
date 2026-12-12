@@ -21,14 +21,8 @@ with the command used to check it. If a mandatory row fails, `minicontainer chec
 |---|---|---|
 | `--net=bridge` | `ip` (iproute2) and `iptables` with NAT | `command -v ip iptables && iptables -t nat -L` |
 | `pull registry` | `curl` and outbound HTTPS | `minicontainer check` (`curl` row) |
-| catalog | `curl` for the first fetch; afterwards the cached JSON is used | `MC_CATALOG_FILE=… minicontainer menu` |
 | `--seccomp=FILE.json` | JSON profile using syscall names in the built-in subset | `minicontainer run --seccomp=profile.json ...` |
-| `--verify=KEY` / `pull --sig=KEY` | `openssl` on the host, plus a **pure Ed25519** minisign signature (algorithm `Ed`); the newer prehashed `ED` mode (Ed25519ph + BLAKE2b-512) is **not** accepted — sign with `build/sign-package.py` | `minicontainer pull alpine:3.19 --sig=key.pub` |
-| hardware watchdog | `/dev/watchdog` exposed by the board | `test -c /dev/watchdog` |
-| journald events | `/run/systemd/journal/socket` (optional) | `test -S /run/systemd/journal/socket` |
 | `shell` / `exec <id>` | a `/bin/sh` inside the image, and the container running | `minicontainer shell <id>` |
-| `service create` | systemd | `systemctl --version` |
-| OCI bundle | `ociVersion` subset, `process.args`, `env`, `cwd`, `mounts[]` | `minicontainer oci-run BUNDLE` |
 
 ## Architectures
 
@@ -50,8 +44,8 @@ with the command used to check it. If a mandatory row fails, `minicontainer chec
 | overlayfs | used by the image store; `chroot` is used at runtime |
 | `pivot_root` | **not used** — returns `EPERM` under this kernel's userns |
 | read-only rootfs | `--read-only`; writable paths become tmpfs, symlinks are skipped |
-| writes inside an image rootfs | only where the image is world-writable (`/tmp`); the rest is owned by the unmapped host root and returns `EACCES`. Use `-v`, `--mount tmpfs`, or `export`/`import` for writable layers |
-| images that drop privileges (`user nginx;`, Dockerfile `USER`) | **fails at start** — `setgroups`/`initgroups` returns `EPERM` in the mapped-root userns (nginx:alpine errors on `/var/cache/nginx`). Use the shipped `recipes/*` images (`user root; master_process off;`, mosquitto `user root`) or run the binary as root |
+| writes inside an image rootfs | only where the image is world-writable (`/tmp`); the rest is owned by the unmapped host root and returns `EACCES`. Use `-v` or `--mount tmpfs` for writable paths |
+| images that drop privileges (`user nginx;`, Dockerfile `USER`) | **fails at start** — `setgroups`/`initgroups` returns `EPERM` in the mapped-root userns (nginx:alpine errors on `/var/cache/nginx`). Run them as root inside (nginx: `user root; master_process off;`, mosquitto: `user root`) or run the binary as root |
 | device nodes inside images | rejected by image extraction; `/dev` is created by the runtime |
 | host device passthrough | `--device=SRC[:DST[:rwm]]` bind-mounts existing char/block nodes; all sources must share one host gid, mapped to container gid 0. No cgroup device allowlist; DAC and driver checks still apply. `:r` is mount-level only, so a driver may still accept writes. |
 | regular-file bind | `-v HOST_FILE:CTR_FILE` is supported; the target is created as a regular file, not a directory. |
@@ -105,8 +99,10 @@ The numbers in this repository were produced on:
 - Four architectures build under the 336 KiB gate (300 KiB before v2.2.0): aarch64 277,400 / armv7l 260,092 /
   riscv64 248,696 / x86_64 253,136 bytes at v2.1.0 (aarch64 is 329,584 B at v2.2.0), and
   `install.sh` installs the right asset for each.
-- `build/smoke-docker.sh` (23 checks) and `build/smoke-sdk.sh` (11 checks) run without root on every
-  push; they also pass against the shipped aarch64 binary on the box.
+- `build/smoke-ui.sh` (28 checks) runs without root on every push.
+- Slim build (2026-12-12): `docker`, `sdk`, `init`, `oci-run`, `service`, `metrics`, `watchdog`,
+  `export`/`import`, `load`/`save`, signature checks and `--seccomp=strict` were removed; `test.sh`
+  now has 146 `t` cases. Not yet re-measured on the box: the figures above are from before.
 
 At v2.2.0 `test.sh` grew from 196 to **204 cases** and `test-compat.sh` from 11 to **14**; both were
 re-measured on the box (see above). Still pending: the 24 h soak (`ITER=117000`, started
