@@ -25,7 +25,8 @@
 struct pyw_dist {
     char sp[PATH_MAX];      /* site-packages dir, relative to the rootfs */
     char name[128];
-    char version[96];       /* public version: "2.5.1+cpu" -> "2.5.1" */
+    char version[96];       /* full version, local label included: "2.5.1+cpu" */
+    char label[32];         /* "cpu", "cu121", "rocm6.2"... or "" */
 };
 
 struct pyw {
@@ -170,9 +171,20 @@ static int scan_record(struct pyw *p, const char *rootfs, const char *record_rel
     fmt_path(meta, sizeof meta, "%s/%s/METADATA", rootfs, di);
     meta_field(meta, "Name", d->name, sizeof d->name);
     meta_field(meta, "Version", d->version, sizeof d->version);
-    d->version[strcspn(d->version, "+")] = 0;      /* local label (+cpu) is not on PyPI */
+    /* A local label (torch "2.15.0+cpu") names a build that is not on PyPI:
+     * PyPI's plain 2.15.0 for x86_64 is the CUDA build (~900 MB, and it will
+     * not import without the nvidia-* packages). Keep the label and ask the
+     * index that publishes it (see pyw_install). */
+    d->label[0] = 0;
+    char *plus = strchr(d->version, '+');
+    if (plus) {
+        snprintf(d->label, sizeof d->label, "%s", plus + 1);
+        *plus = 0;                                  /* check the parts apart */
+    }
     snprintf(d->sp, sizeof d->sp, "%s", sp);
-    if (!spec_safe(d->name) || !spec_safe(d->version)) {
+    int bad = !spec_safe(d->name) || !spec_safe(d->version) || (plus && !spec_safe(d->label));
+    if (plus) *plus = '+';
+    if (bad) {
         fprintf(stderr, "ship: cannot read the name/version of /%s\n", di);
         return -1;
     }
@@ -325,6 +337,24 @@ int pyw_install(const struct pyw *p, const char *rootfs, const char *arch, const
             so += (size_t)w;
             cnt++;
         }
+        /* Labelled builds come from the index that publishes them. PyTorch's
+         * labels (cpu, cu124, rocm6.2, xpu) map to download.pytorch.org/whl/<label>;
+         * any other label is left to the container's own pip.conf. */
+        char idx[1024];
+        size_t io = 0;
+        idx[0] = 0;
+        for (int j = i; j < p->n; j++) {
+            const char *l = p->d[j].label;
+            if (strcmp(p->d[j].sp, p->d[i].sp) || !l[0]) continue;
+            int torch = !strcmp(l, "cpu") || !strcmp(l, "xpu") ||
+                        (l[0] == 'c' && l[1] == 'u' && isdigit((unsigned char)l[2])) ||
+                        !strncmp(l, "rocm", 4);
+            if (!torch) continue;
+            char one[128];
+            snprintf(one, sizeof one, " --extra-index-url https://download.pytorch.org/whl/%s", l);
+            if (strstr(idx, one) || io + strlen(one) + 1 >= sizeof idx) continue;
+            io += (size_t)snprintf(idx + io, sizeof idx - io, "%s", one);
+        }
         printf("ship: %-8s fetching %d native Python package%s built for %s:%s\n",
                arch, cnt, cnt == 1 ? "" : "s", arch, specs);
         fflush(stdout);
@@ -340,8 +370,8 @@ int pyw_install(const struct pyw *p, const char *rootfs, const char *arch, const
             "rm -rf %s\n"
             "exec \"$PY\" -m pip install --quiet --no-deps --only-binary=:all: --no-cache-dir "
             "--disable-pip-version-check --no-input --no-compile --target %s "
-            "--implementation cp --python-version \"$PV\" --abi \"cp$PV\" --abi abi3 --abi none%s%s\n",
-            arch, tdir_in, tdir_in, plats, specs);
+            "--implementation cp --python-version \"$PV\" --abi \"cp$PV\" --abi abi3 --abi none%s%s%s\n",
+            arch, tdir_in, tdir_in, idx, plats, specs);
         if (w < 0 || (size_t)w >= sizeof script) return -1;
         int rc = run_chroot(rootfs, script);
         if (rc != 0) {

@@ -56,8 +56,27 @@ int read_small(const char *path, char *buf, size_t n) {
 static volatile sig_atomic_t g_alarm_fired = 0;
 static void alarm_handler(int sig) { (void)sig; g_alarm_fired = 1; }
 
-/* Run command with argv directly (no shell): used for tar/curl/sha256sum.
- * Timeout 30s via alarm. */
+/* How long a helper may run before it is killed. Short helpers (ip, iptables,
+ * mount tools...) keep the 30 s guard against a hang. Helpers that move data
+ * scale with its size and with the device: a 2 GB bundle through gzip, a JDK
+ * layer over Wi-Fi, an unpack on a slow eMMC. Killing them at 30 s left a
+ * truncated bundle or a half-downloaded blob behind (seen on the Mac VM with
+ * PyTorch/TensorFlow bundles and eclipse-temurin). They get no alarm; curl
+ * carries its own --max-time and stall limit. */
+static unsigned helper_timeout(const char *cmd) {
+    static const char *const data[] = {
+        "tar", "cp", "rm", "mv", "gzip", "gunzip", "zstd", "xz", "sha256sum",
+        "curl", "du", "find", "cmp", "unsquashfs", "mksquashfs", NULL
+    };
+    const char *b = strrchr(cmd, '/');
+    b = b ? b + 1 : cmd;
+    for (int i = 0; data[i]; i++)
+        if (!strcmp(b, data[i])) return 0;
+    return 30;
+}
+
+/* Run command with argv directly (no shell). Short helpers time out after 30 s
+ * (see helper_timeout); data helpers run to completion. */
 int run_wait(char *const av[]) {
     pid_t p = fork();
     if (p < 0) return -1;
@@ -71,7 +90,7 @@ int run_wait(char *const av[]) {
     sigemptyset(&sa.sa_mask);
     sigaction(SIGALRM, &sa, NULL);
     g_alarm_fired = 0;
-    alarm(30);
+    alarm(helper_timeout(av[0]));
     int st;
     while (waitpid(p, &st, 0) < 0) {
         if (errno == EINTR) {
@@ -150,7 +169,7 @@ int run_capture(char *const av[], char *out, size_t n) {
     sigemptyset(&sa.sa_mask);
     sigaction(SIGALRM, &sa, NULL);
     g_alarm_fired = 0;
-    alarm(30);
+    alarm(helper_timeout(av[0]));
     size_t used = 0;
     for (;;) {
         ssize_t r = read(fds[0], out + used, n - used - 1);

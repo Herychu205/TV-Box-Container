@@ -802,9 +802,14 @@ int do_ship_container(const char *id, const char *out, const char *archlist) {
         write_file(mpath, mbuf);
     }
     {
-        char *const tav2[] = { "/usr/bin/tar", "-czf", (char *)out, "-C", stage, ".", NULL };
-        if (run_wait(tav2) != 0) {
+        /* Write next to the target, then rename: a failed or interrupted write
+         * must not leave a truncated bundle that looks finished. */
+        char otmp[PATH_MAX];
+        if (fmt_path(otmp, sizeof otmp, "%s.part", out) < 0) goto out;
+        char *const tav2[] = { "/usr/bin/tar", "-czf", otmp, "-C", stage, ".", NULL };
+        if (run_wait(tav2) != 0 || rename(otmp, out) != 0) {
             fprintf(stderr, "minicontainer: ship: cannot write %s\n", out);
+            unlink(otmp);
             goto out;
         }
     }
