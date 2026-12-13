@@ -28,6 +28,10 @@ Giữ phần lõi (cô lập, giới hạn tài nguyên, image, build, ship sang
 
 ### Changed
 
+- `local-test.sh` tự tách khỏi terminal (`setsid`, stdin `/dev/null`) khi được gọi từ một terminal:
+  chạy tay trong máy ảo Lima trên Mac, bộ test đứng im sau case "P4.8 shell: MC_CONTAINER names the
+  container inside" (các case P4.8 pipe lệnh vào `shell`, mà `shell` mở `/bin/sh -i`). CI không có
+  terminal nên không gặp. Nguyên nhân sâu (shell tương tác giành terminal) chưa xác minh.
 - `test.sh`: bỏ case của lệnh đã xoá; image test nạp bằng `pull --offline=DIR` thay cho `load`;
   thêm case "lệnh đã bỏ thì nói rõ". `smoke-ui.sh` **28/0/0** (bỏ case catalog, thêm case lệnh đã bỏ).
   Chưa chạy `test.sh` trên box sau thay đổi này.
