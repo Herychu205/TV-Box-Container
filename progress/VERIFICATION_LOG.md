@@ -2699,3 +2699,10 @@ này 20, không có cảnh báo mới. `test.sh` trên box: chưa chạy.
 T7 latency 12 ms, T5 CPU cap ~19 %, mount leak 0. Lần chạy trước (9e9c0d5, gọi từ terminal) đứng im
 sau "P4.8 shell: MC_CONTAINER names the container inside"; sau khi `local-test.sh` tự `setsid` thì
 chạy hết. TV Box: chưa chạy.
+
+`local-test.sh` trên Windows (WSL2 Ubuntu, x86_64, 2026-12-13), branch `toi-gian` @ 4ec2e9d:
+**PASS=159 FAIL=0 SKIP=4 TONG=163**, T7 latency 69 ms, mount leak 0, P4.7b ship 4/4, P4.8 shell 8/8.
+Ảnh chụp chỉ cho thấy SKIP P3.8 (foreign rootfs); 3 SKIP còn lại nằm phía trên, không có trong ảnh.
+
+Tổng hợp bản tối giản: CI Ubuntu 22.04/24.04 x86_64 159/0/4 · WSL x86_64 159/0/4 · Mac VM aarch64
+160/0/3 · TV Box: chưa chạy.
