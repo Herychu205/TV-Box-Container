@@ -10,25 +10,17 @@ on:
   pull_request:
 
 jobs:
-  # Nhanh: sdk khong can root/namespace nen test duoc ngay tren runner.
+  # Nhanh: smoke test khong can root/namespace, chay ngay tren runner.
   # Chay truoc job build 4 arch de PR biet ket qua trong ~40 s.
-  smoke-sdk:
+  smoke-ui:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
       - name: Build x86_64 (musl)
         run: |
           docker run --rm -v "$GITHUB_WORKSPACE":/io -w /io/build muslcc/x86_64:x86_64-linux-musl \
-            sh -c 'rm -f minicontainer && gcc -static -no-pie -fno-pie -Os -Wall -ffunction-sections -fdata-sections -fno-unwind-tables -fno-asynchronous-unwind-tables -fno-ident -Wl,--gc-sections -Wl,--build-id=none -o minicontainer $(ls src/*.c | grep -v seccomp_strict_) && strip -s minicontainer'
+            sh -c 'rm -f minicontainer && gcc -static -no-pie -fno-pie -Os -Wall -ffunction-sections -fdata-sections -fno-unwind-tables -fno-asynchronous-unwind-tables -fno-ident -Wl,--gc-sections -Wl,--build-id=none -o minicontainer src/*.c && strip -s minicontainer'
           stat -c '%n %s bytes' build/minicontainer
-      - name: sdk init/pack (11 check, khong can root)
-        run: bash build/smoke-sdk.sh
-
-      # Facade `docker run` chi dich flag: khong can root, khong can image,
-      # khong chay container. Test that (device/root) nam trong test-compat.sh.
-      - name: docker facade dry-run (khong can root)
-        run: MC=build/minicontainer sh build/smoke-docker.sh
-
       # Lop UX CLI: help nhom, menu tuong tac (qua pty), setup lan dau.
       - name: CLI/UX menu + setup (khong can root)
         run: MC=build/minicontainer sh build/smoke-ui.sh
@@ -106,16 +98,9 @@ jobs:
           minicontainer --version
           bash build/test.sh
 
-      # workflow_dispatch only: pty run of the menu "Enter it -> exit -> Enter it again" flow
-      - name: Menu enter/leave pty reproduction (dispatch only)
-        if: github.event_name == 'workflow_dispatch'
-        run: |
-          export PATH=/usr/local/bin:$PATH
-          MC=/usr/local/bin/minicontainer IMAGE=alpine-3.19 sh build/ci-enter-repro.sh
-
-      # Lop --device/file-bind/facade can root + /dev thuc. Case nao thieu
+      # Lop --device/file-bind can root + /dev thuc. Case nao thieu
       # (khong co event0, khong co image) tu SKIP chu khong FAIL oan.
-      - name: Chay test-compat.sh tren TV Box (--device/file bind/facade)
+      - name: Chay test-compat.sh tren TV Box (--device/file bind)
         run: |
           export PATH=/usr/local/bin:$PATH
           MC=/usr/local/bin/minicontainer ROOTFS=/opt/rootfs \
@@ -145,8 +130,6 @@ jobs:
       # only reliable way to get gcc+musl here. musl is what keeps the assets
       # ~220-240KB: glibc static costs 620-930KB for the same code.
       # Flags mirror build/Makefile (the images ship no make, only the compiler).
-      # src/seccomp_strict_*.c are generated per arch and all define the same
-      # symbols, so only one may be compiled (the Makefile filters them too).
       # -no-pie/-fno-pie: the riscv64 muslcc toolchain defaults to PIE, and a PIE
       # link with -static puts relocations into .rodata ("read-only segment has
       # dynamic relocations"). Pinning non-PIE keeps all four arches linkable and
@@ -154,7 +137,7 @@ jobs:
       - name: Build static binary (musl)
         run: |
           docker run --rm -v "$GITHUB_WORKSPACE":/io -w /io/build muslcc/x86_64:${{ matrix.musl }} \
-            sh -c 'rm -f minicontainer && gcc -static -no-pie -fno-pie -Os -Wall -ffunction-sections -fdata-sections -fno-unwind-tables -fno-asynchronous-unwind-tables -fno-ident -Wl,--gc-sections -Wl,--build-id=none -o minicontainer $(ls src/*.c | grep -v seccomp_strict_) && strip -s minicontainer'
+            sh -c 'rm -f minicontainer && gcc -static -no-pie -fno-pie -Os -Wall -ffunction-sections -fdata-sections -fno-unwind-tables -fno-asynchronous-unwind-tables -fno-ident -Wl,--gc-sections -Wl,--build-id=none -o minicontainer src/*.c && strip -s minicontainer'
           stat -c '%n %s bytes' build/minicontainer
 
       - name: Check binary is static and not bloated
@@ -178,8 +161,8 @@ jobs:
           mkdir -p dist
           cp build/minicontainer dist/minicontainer-linux-${{ matrix.arch }}
           cp build/test.sh build/test-compat.sh dist/
-          cp build/smoke-sdk.sh build/smoke-docker.sh build/smoke-ui.sh dist/
-          chmod +x dist/minicontainer-linux-${{ matrix.arch }} dist/smoke-sdk.sh dist/smoke-docker.sh dist/smoke-ui.sh
+          cp build/smoke-ui.sh dist/
+          chmod +x dist/minicontainer-linux-${{ matrix.arch }} dist/smoke-ui.sh
           file dist/minicontainer-linux-${{ matrix.arch }}
           stat -c '%n %s bytes' dist/minicontainer-linux-${{ matrix.arch }}
 
@@ -210,7 +193,7 @@ jobs:
       - name: Checksums
         run: |
           cd dist
-          sha256sum minicontainer-linux-* test.sh test-compat.sh smoke-sdk.sh smoke-docker.sh smoke-ui.sh install.sh > SHA256SUMS.txt
+          sha256sum minicontainer-linux-* test.sh test-compat.sh smoke-ui.sh install.sh > SHA256SUMS.txt
           cat SHA256SUMS.txt
 
       - name: Create GitHub Release
@@ -220,8 +203,6 @@ jobs:
             dist/minicontainer-linux-*
             dist/test.sh
             dist/test-compat.sh
-            dist/smoke-sdk.sh
-            dist/smoke-docker.sh
             dist/smoke-ui.sh
             dist/install.sh
             dist/SHA256SUMS.txt

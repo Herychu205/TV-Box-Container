@@ -22,7 +22,7 @@ Both builds must be **0 warnings**. The release build uses `-Os` with section GC
 
 ```bash
 cd build
-bash smoke-sdk.sh          # no root, no hardware
+bash smoke-ui.sh           # no root, no hardware
 bash local-test.sh         # root on any Linux with cgroup v2
 bash test.sh               # full matrix on the S905W (root)
 ```
@@ -43,12 +43,7 @@ was not available, say so explicitly.
 
 `build/src/seccomp.c` contains the JSON-profile name table and the `__NR_*` ifdefs for four
 architectures. Add the name with the correct `#ifdef`, then rebuild every architecture in the CI
-matrix. Do not switch the strict filter to a deny-list.
-
-## Adding a recipe
-
-Create `recipes/<name>/` with `Dockerfile`, README (build, run, verify, logs), and `expected.txt`.
-Recipes use only documented CLI flags and must not embed host paths, addresses or credentials.
+matrix.
 
 ## Security
 

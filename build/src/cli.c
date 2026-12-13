@@ -189,8 +189,7 @@ void parse_args(int argc, char **argv, struct cfg *cf) {
 			case 'D': cf->detach = 1; break;
 			case 'R': cf->read_only = 1; break;
 			case 's':
-				if (strcmp(optarg, "strict") == 0) cf->seccomp_mode = 1;
-				else if (strcmp(optarg, "off") == 0) cf->seccomp_mode = 2;
+				if (strcmp(optarg, "off") == 0) cf->seccomp_mode = 2;
 				else if (strcmp(optarg, "default") == 0) cf->seccomp_mode = 0;
 				else {
 					/* P3.6: whole OCI seccomp profile (Docker default.json). */
@@ -199,7 +198,7 @@ void parse_args(int argc, char **argv, struct cfg *cf) {
 						cf->seccomp_mode = SECCOMP_MODE_PROFILE;
 						cf->seccomp_profile = optarg;
 					} else {
-						fprintf(stderr, "minicontainer: --seccomp must be default, strict, off, or a profile .json file\n");
+						fprintf(stderr, "minicontainer: --seccomp must be default, off, or a profile .json file\n");
 						exit(1);
 					}
 				}
@@ -300,7 +299,7 @@ void print_run_help(const char *prog) {
         "Options: --image=NAME --name=ID --ram=64M --cpu=50\n"
         "  --net=host|isolated|bridge  -p HOST:CTR[/udp]  -v HOST:CTR[:ro]\n"
         "  --device=SRC[:DST[:rwm]]  --env K=V  -d  --restart=no|on-failure|always  --read-only\n"
-        "  --seccomp=default|strict|off|FILE\n",
+        "  --seccomp=default|off|FILE\n",
         prog, prog, prog, prog);
 }
 
@@ -312,7 +311,7 @@ void print_usage(const char *prog) {
 		"    %s                        interactive menu: containers/create/run/images/settings/doctor/ship/update\n"
 		"    %s setup [-y]             check the machine, write settings, pull a first image\n"
 		"    %s run --image=alpine-3.19 /bin/sh        run one container\n"
-		"    %s help run | help menu | help docker     per-topic help\n"
+		"    %s help run | help menu | help wizard     per-topic help\n"
 		"\n"
 		"  Containers\n"
 		"    run [--ram=30M|-m 30M] [--cpu=20] [--pids=64] [--io=1M] [--disk=100M] [-d] [--name=ID]\n"
@@ -320,32 +319,28 @@ void print_usage(const char *prog) {
 		"        [--env K=V]... [-w DIR] [--user UID[:GID]] [--device=SRC[:DST[:rwm]]]...\n"
 		"        [--mount type:src:dst[:opts]]... [-v HOST:CTR[:ro]]... [--memory-high=20M]\n"
 		"        [--cpu-weight=N] [--ulimit name=soft[:hard]]... [--init] [--rm]\n"
-		"        [--restart=no|on-failure|always] [--read-only] [--seccomp=default|strict|off|FILE]\n"
+		"        [--restart=no|on-failure|always] [--read-only] [--seccomp=default|off|FILE]\n"
 		"        [--publish HOST:CONTAINER[/udp]|-p ...] [--health-cmd CMD] CMD [ARGS...]\n"
 		"    ps [--json] | stats <id> [--json] | inspect <id> [--json] | logs [-f] [--tail=N] <id>\n"
 		"    stop [--timeout N] <id>... | rm [-f] <id>... | restart <id>...\n"
 		"    start [--no-enter] <id>...    on a TTY: start, then go inside; --no-enter stays detached\n"
 		"    shell <id> [cmd...] = exec <id> [cmd...]   go inside; exit keeps it running\n"
-		"    cp <id>:<path> <path> | cp <path> <id>:<path> | oci-run <bundle> | gc [--dry-run] [--all]\n"
-		"    %s docker run [Docker flags] IMAGE [cmd...]    facade over run (not Docker)\n"
+		"    cp <id>:<path> <path> | cp <path> <id>:<path> | gc [--dry-run] [--all]\n"
 		"    %s wizard                                   step-by-step questions, no flags to memorise\n"
 		"\n"
 		"  Images\n"
 		"    pull <image>[:tag] [--platform=linux/arm64] | pull --offline=<oci-layout>\n"
-		"    pull <profile> [--url=BASE] [--dest=DIR] [--sha256=SUM] [--sig=PUBKEY]\n"
-		"    images [--json] | load <file.tar> [--tag=NAME] | save <name> -o <file.tar> | rmi <name>\n"
+		"    pull <profile> [--url=BASE] [--dest=DIR] [--sha256=SUM]\n"
+		"    images [--json] | rmi <name>\n"
 		"    build -t NAME[:TAG] [-f Dockerfile] [--no-cache] [--platform=linux/arm64] CONTEXT\n"
-		"    init <dir> [--pip=PKG]... [--base=IMAGE] | export [--arch=ARCH] <image> -o <bundle>\n"
-		"    import <bundle> [--verify=PUBKEY]\n"
-		"\n"
+				"\n"
 		"  Operations\n"
-		"    ship --container <id> -o <file>    one container, files + settings, for another machine\n"
+		"    ship --container <id> [--arch=x86_64,aarch64] -o <file>   one container, files + settings,\n"
+		"                                       a ready copy per CPU (no emulation)\n"
 		"    ship --unpack <file> | ship --inspect <file>   take it in / look inside\n"
-		"    service create <name> <cmd>... | service gc        (systemd unit, no daemon)\n"
-		"    metrics [--stdout] [--dir=DIR] | watchdog [--pid=PID] [--timeout=30] [--device=...]\n"
-		"    check [--json] | sdk init <dir> | sdk pack <dir> [-o OUT] [--force]\n"
+		"    check [--json]\n"
 		"    version [--json] | --version\n"
 		"\n"
 		"  Run '%s help <command>' for details. Common failures: see COMPAT.md.\n",
-		prog, prog, prog, prog, prog, prog, prog, prog);
+		prog, prog, prog, prog, prog, prog, prog);
 }

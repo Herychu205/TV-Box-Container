@@ -3,6 +3,35 @@
 All measured numbers refer to the environment recorded in
 [progress/VERIFICATION_LOG.md](progress/VERIFICATION_LOG.md). Hardware-only claims are marked.
 
+## Unreleased — tối giản (branch `toi-gian`, 2026-12-12)
+
+Giữ phần lõi (cô lập, giới hạn tài nguyên, image, build, ship sang chip khác), bỏ phần phụ.
+
+### Removed
+
+- Lệnh `docker` (facade), `sdk`, `init`, `oci-run`, `service`, `metrics`, `watchdog`, `export`,
+  `import`, `load`, `save`; kiểm chữ ký minisign (`pull --sig`, `--require-signature`,
+  `import --verify`); `--seccomp=strict` (allow-list sinh tự động, 3 190 dòng) — seccomp mặc định
+  (deny-list 21 syscall), `off` và profile JSON vẫn còn; sự kiện journald; catalog trong menu và
+  "Save it to a file" ở Images. Gõ lệnh đã bỏ: in `not part of this build` + lệnh thay thế.
+- Thư mục `catalog/`, `recipes/`, `demo-cross-ship/`, `TEST_10_SUBAGENT/`, `profiles/`,
+  `build/tests/fixtures/`; script `smoke-sdk.sh`, `smoke-docker.sh`, `test-claims.sh`,
+  `ci-enter-repro.sh`, `generate_seccomp.py`.
+- C: 20 099 → khoảng 14 200 dòng (−5 961 dòng trong `build/src`).
+
+### Fixed
+
+- Menu: 6 trang chữ khai sai số dòng. Trang "Keys and layout", "Images in the store" và "Docs on
+  disk" khai nhiều hơn số dòng thật → đọc quá cuối mảng (rác hoặc crash); trang "What each menu
+  entry does" khai thiếu → không bao giờ hiện Update/Help/Quit. Mục Ship trong Help còn ghi "same
+  CPU only", nay ghi đúng là mang được bản cho từng CPU.
+
+### Changed
+
+- `test.sh`: bỏ case của lệnh đã xoá; image test nạp bằng `pull --offline=DIR` thay cho `load`;
+  thêm case "lệnh đã bỏ thì nói rõ". `smoke-ui.sh` **28/0/0** (bỏ case catalog, thêm case lệnh đã bỏ).
+  Chưa chạy `test.sh` trên box sau thay đổi này.
+
 ## Unreleased — ship phần mềm nặng sang chip khác (2026-12-11)
 
 ### Added

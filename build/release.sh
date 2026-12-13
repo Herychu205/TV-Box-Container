@@ -52,16 +52,13 @@ TARBALL="minicontainer-${VERSION}-linux-${ARCH}.tar.gz"
 
 echo "=== Creating release directory ==="
 rm -rf release
-mkdir -p "$STAGE/rootfs" "$STAGE/profiles"
+mkdir -p "$STAGE/rootfs"
 
 echo "=== Copying artifacts ==="
-cp minicontainer test.sh test-compat.sh smoke-sdk.sh smoke-docker.sh smoke-ui.sh bench.sh "$STAGE/"
+cp minicontainer test.sh test-compat.sh smoke-ui.sh bench.sh "$STAGE/"
 cp "$ROOT/install.sh" "$STAGE/"
 cp "$ROOT/README.md" "$ROOT/COMPAT.md" "$ROOT/CHANGELOG.md" "$ROOT/SECURITY.md" \
    "$ROOT/CONTRIBUTING.md" "$ROOT/docs/REPRODUCIBLE.md" "$ROOT/LICENSE" "$STAGE/"
-cp -a "$ROOT/recipes" "$STAGE/"
-for d in "$ROOT"/profiles/*.defconfig; do cp "$d" "$STAGE/profiles/"; done
-cp "$ROOT/profiles/README.md" "$STAGE/profiles/"
 
 # rootfs: lay image Buildroot gan nhat (neu da don thi lay tarball da luu)
 if [ -f buildroot/output/images/rootfs.tar.gz ]; then
@@ -69,15 +66,15 @@ if [ -f buildroot/output/images/rootfs.tar.gz ]; then
 elif [ -f rootfs-images/web-proxy-rootfs.tar.gz ]; then
   cp rootfs-images/*.tar.gz "$STAGE/rootfs/"
 else
-  echo "NOTE: no rootfs image - build one with profiles/build.sh <profile>"
+  echo "NOTE: no rootfs image - pull one on the box instead (minicontainer pull alpine:3.19)"
 fi
 
 echo "=== Verification ==="
 du -sh "$STAGE"
-ls -la "$STAGE" "$STAGE/rootfs" "$STAGE/profiles"
+ls -la "$STAGE" "$STAGE/rootfs"
 
 echo "=== Checksums (SHA256) ==="
-( cd "$STAGE" && sha256sum minicontainer install.sh test.sh test-compat.sh smoke-sdk.sh smoke-docker.sh smoke-ui.sh bench.sh rootfs/* profiles/*.defconfig 2>/dev/null | sort > SHA256SUMS.txt )
+( cd "$STAGE" && sha256sum minicontainer install.sh test.sh test-compat.sh smoke-ui.sh bench.sh rootfs/* 2>/dev/null | sort > SHA256SUMS.txt )
 cat "$STAGE/SHA256SUMS.txt"
 
 echo "=== Signing (optional) ==="

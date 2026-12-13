@@ -56,11 +56,4 @@ echo "Churn total: ${TOTAL_US}us for 100 cycles = $(( TOTAL_US / 100 ))us/cycle"
 echo "Failed spawns: $FAIL_COUNT"
 echo "Remaining cgroups: $(ls -d /sys/fs/cgroup/minicontainer-* 2>/dev/null | wc -l)"
 
-echo "=== B6: OCI bundle ==="
-mkdir -p /tmp/oci-test/rootfs
-cp -a $BR/* /tmp/oci-test/rootfs 2>/dev/null
-chmod 1777 /tmp/oci-test/rootfs/tmp 2>/dev/null
-echo '{"ociVersion":"1.0.0","hostname":"perf-test","process":{"args":["/bin/echo","OCI_OK"]},"root":{"path":"rootfs"},"linux":{"resources":{"memory":{"limit":31457280}}}}' > /tmp/oci-test/config.json
-    "$MC" oci-run /tmp/oci-test
-rm -rf /tmp/oci-test
 echo "=== DONE ==="

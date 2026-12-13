@@ -46,7 +46,7 @@ minicontainer ps; minicontainer logs -f <id>; minicontainer stop <id>
 | Thành phần | Yêu cầu |
 |---|---|
 | TV Box | aarch64 (S905W), kernel có namespaces + cgroup v2; Ubuntu 22.04+ (thực tế 26.04, kernel 6.18.38-meson64) |
-| Box: gói cần có | `ip` (iproute2, cho `--net=bridge`), `systemd` (cho `service create`), `curl` hoặc `wget` (cho `pull`) |
+| Box: gói cần có | `ip` (iproute2, cho `--net=bridge`), `curl` hoặc `wget` (cho `pull`) |
 | Box: KHÔNG cần | gcc/make, Docker, runc, nsenter, libc bổ sung — binary là musl static |
 | Laptop build | bash, make, gcc; hoặc Docker (cho CI-style build); tuỳ chọn `sshpass` để deploy |
 | Rootfs | một thư mục rootfs aarch64 (profile Buildroot ~1.3–22 MB, hoặc OCI bundle) |
@@ -74,7 +74,7 @@ minicontainer --version
 ```bash
 cd build/
 make                 # -> build/minicontainer (tự chọn toolchain, xem dưới)
-make check           # smoke-sdk + smoke-docker + smoke-ui — không cần root, box hay image
+make check           # smoke-ui — không cần root, box hay image
 sudo make install    # cài vào /usr/local/bin (PREFIX=... DESTDIR=... để đổi)
 make clean && make   # build sạch
 make tools           # build bomb + breakout (công cụ test)
@@ -107,7 +107,7 @@ docker run --rm -v "$PWD/..":/io -w /io/build muslcc/x86_64:aarch64-linux-musl \
   sh -c 'rm -f minicontainer && gcc -static -Os -Wall -ffunction-sections -fdata-sections \
     -fno-unwind-tables -fno-asynchronous-unwind-tables -fno-ident \
     -Wl,--gc-sections -Wl,--build-id=none -o minicontainer \
-    $(ls src/*.c | grep -v seccomp_strict_) && strip -s minicontainer'
+    src/*.c && strip -s minicontainer'
 stat -c '%n %s bytes' minicontainer
 ```
 
@@ -167,13 +167,8 @@ scp minicontainer-linux-aarch64 root@<IP_BOX>:/usr/local/bin/minicontainer
 | `iot-gateway` | 14.1 MB (tar.gz 6.9 MB) | mosquitto MQTT broker |
 | `python-edge` | 22.2 MB (tar.gz 9.7 MB) | Python 3.14 + `pyserial`, `spidev` |
 
-Tải bằng `pull` (xem §5.8) hoặc build tại máy:
-
-```bash
-./profiles/build.sh base-mini     # -> build/rootfs-base-mini/images/rootfs.tar.gz
-```
-
-Build lần đầu có thể mất hàng giờ trên laptop (Buildroot), các lần sau dùng cache `build/buildroot/dl`.
+Tải bằng `pull <profile> --url=...` (xem §5.8) nếu bạn có sẵn file `<profile>-rootfs.tar.gz`.
+Cách đơn giản nhất là dùng image từ registry: `minicontainer pull alpine:3.19`.
 
 ### 4.2. Đặt rootfs trên box
 
@@ -292,41 +287,11 @@ minicontainer run --rootfs=/tmp/ir-rootfs \
   ấy trên path nó nhìn thấy. `test.sh`/`test-compat.sh` kiểm bằng `stat -c %g`.
 - Node **`0600 root:root`** (vd `/dev/watchdog`) **không dùng được** qua `--device`: uid container
   là host 65534 nên cả owner bit và group bit đều không khớp → `EACCES`. Dùng node `0660`, hoặc
-  `chgrp`/`chmod` trên host, hoặc để `minicontainer watchdog` (chạy trên host) lo phần đó.
+  `chgrp`/`chmod` trên host.
 - `r` mà không có `w` → bind mount read-only; `m` được chấp nhận nhưng **không** cấp quyền `mknod`.
   Lưu ý: đây là read-only ở lớp mount, **không** phải device-cgroup; một số char device vẫn nhận
   write ở mức driver. Không dùng `:r` như biện pháp chặn ghi thiết bị.
 - Không có device-cgroup allowlist; quyền DAC của host vẫn là lớp bảo vệ cuối.
-
-#### 5.1.2. `docker` facade (UX, không phải Docker)
-
-Lớp chuyển đổi nhỏ, dịch flag quen thuộc rồi `exec` chính binary này với `run`:
-
-```bash
-# chạy thật
-minicontainer docker run --rm --device=/dev/null --entrypoint=/bin/sh \
-  alpine-3.19 -c 'test -c /dev/null && echo ok'
-
-# xem lệnh đã dịch, không chạy
-minicontainer docker run --dry-run --rm --name=ir \
-  --device=/dev/input/event0 --entrypoint=/bin/ird \
-  alpine-3.19 --probe --device /dev/input/event0
-```
-
-Hỗ trợ: `--name`, `--device`, `-e/--env`, `-v/--volume`, `--mount` (bind),
-`-w/--workdir`, `-u/--user`, `-p/--publish`, `--network=host|none|bridge`, `--rm`,
-`--init`, `--read-only`, `--restart`, `--entrypoint`, `--memory`/`-m` (→ `--ram`),
-`--cpus` ((0,1] → `--cpu` phần trăm nguyên; dưới 1% bị từ chối thay vì làm tròn thành 0),
-`--hostname`, `-d/--detach`, `--dry-run`. Flag lạ **fail loudly**, không bị bỏ im lặng.
-`-i`/`-t`/`-it`/`-dit` được chấp nhận như **no-op** (stdio được kế thừa, runtime không cấp TTY)
-để lệnh quen tay không bị chặn. Đây không phải Docker engine, không chạy Docker daemon và không
-chạy minicontainer lồng trong Docker.
-
-Giới hạn semantic: image loader gộp `Entrypoint` + `Cmd` thành một argv, nên khi truyền
-command trực tiếp, command đó thay thế argv của image (Docker thì nối vào Entrypoint).
-Dùng `--entrypoint` + command nếu cần hình dạng override rõ ràng; `--entrypoint=` (rỗng) chỉ in
-cảnh báo vì facade không xoá được entrypoint của image. Không truyền `--network`
-thì giữ default native (`host`), không phải default `bridge` của Docker; muốn bridge phải ghi rõ.
 
 ### 5.2. `run -d` (detached)
 
@@ -369,16 +334,6 @@ minicontainer rm -f broker             # dừng (nếu cần) + xoá
 
 Sau `stop`/`rm` mong đợi: không còn `/sys/fs/cgroup/minicontainer-*`, không còn `/run/minicontainer/<id>`,
 không còn veth `mcv*`/`mcc*`, không còn mount dưới rootfs. Nếu còn → dấu hiệu leak, chạy `soak.sh` (§7).
-
-### 5.5b Catalog (menu → Images → Browse the catalog)
-
-`catalog/apps.json` trong repo là danh sách image sẵn dùng (name/image/arch/size/desc). Menu tải một
-lần, cache ở `/var/lib/minicontainer/catalog.json` (hoặc `~/.cache/minicontainer/catalog.json` nếu
-không ghi được), lần sau đọc cache nên dùng được offline. Chọn một app → xem chi tiết → `Pull` →
-có thể cấu hình container ngay với image đó.
-
-- `MC_CATALOG_URL=<url>`: lấy file JSON từ chỗ khác.
-- `MC_CATALOG_FILE=<path>`: dùng file local, không gọi mạng (dùng cho test).
 
 ## 5.4b Vào trong container rồi ra ngoài (shell / enter)
 
@@ -510,27 +465,7 @@ kiểm tra dung lượng trống ≥ 4× file; `--sha256` so khớp trước khi
 `..` bị **từ chối**; giải nén vào thư mục staging `.mc-pull-*` rồi rename atomic; `--dest` đã tồn tại thì
 chỉ thay khi có `--force`.
 
-Đóng gói rootfs của bạn thành đúng định dạng này: xem §5.14 (`sdk pack`).
-
-### 5.9. `oci-run <bundle>`
-
-```bash
-minicontainer oci-run /opt/bundle     # bundle có config.json (OCI image spec)
-```
-
-Hỗ trợ **tập con** của OCI: process args/env/cwd, root.path, hostname, annotations cho net/limits.
-Không hỗ trợ mounts, hooks, seccomp-profile từ OCI.
-
-### 5.10. `service create <name> <cmd...>`
-
-```bash
-minicontainer service create broker /usr/sbin/mosquitto -c /etc/mosquitto/mc.conf
-systemctl daemon-reload && systemctl enable --now minicontainer-broker.service
-```
-
-Sinh `/etc/systemd/system/minicontainer-<name>.service` với `Restart=always`, `RestartSec=5`,
-mặc định `--ram=32M --cpu=20 --pids=64 --io=1M --rootfs=/opt/rootfs`. Vẫn **zero-daemon**:
-systemd chỉ là cơ chế restart, không có process quản lý container thường trú.
+Định dạng: `<profile>-rootfs.tar.gz` (tar.gz của cả rootfs) cùng `.sha256` bên cạnh.
 
 ### 5.11. `--read-only`
 
@@ -557,58 +492,6 @@ Chạy **trên host** mỗi 5 s bằng `fork` + `exec` argv literal, **không qu
 script executable rồi truyền `sh /path/to/script`. Lệnh bị giới hạn thời gian; exit ≠ 0 hoặc
 timeout → kill cgroup; detached ghi marker `health_failed`.
 Muốn kiểm tra bên trong container thì dùng `exec` trong một script wrapper.
-
-### 5.14. `sdk init` / `sdk pack` (đóng gói rootfs)
-
-Tên cũ trong tài liệu là `mc-sdk`; nay là subcommand của chính binary, không thêm file thứ hai.
-
-```bash
-# 1. Sinh skeleton dự án
-minicontainer sdk init my-app --profile=iot-gateway --ram=64M --cpu=30 --disk=100M
-#    -> my-app/{rootfs/, mc.conf, README.md}
-
-# 2. Chép rootfs vào (hoặc pull sẵn)
-tar -xzf iot-gateway-rootfs.tar.gz -C my-app/rootfs
-#    hoặc: minicontainer pull iot-gateway --dest=./my-app/rootfs
-
-# 3. Đóng gói: -> proj-rootfs.tar.gz + .sha256
-minicontainer sdk pack my-app
-#   proj-rootfs.tar.gz.sha256 chứa "<sha256>  proj-rootfs.tar.gz"
-
-# 4. Phân phối: đặt file lên web server rồi
-minicontainer pull my-app --url=https://images.example.com/rootfs --sha256=<sum>
-```
-
-Quy tắc `pack`:
-
-- Member trong tar **luôn tương đối** (`./bin/...`), giữ nguyên bit `+x`, owner 0 — đúng định dạng `pull` nhận.
-- **Từ chối** symlink vượt khỏi gốc rootfs (`../../etc/passwd`), kiểm tra lexically; symlink tuyệt đối
-  (`/bin/busybox`) và symlink tương đối vẫn nằm trong rootfs (`usr/bin/x -> ../../bin/y`) được giữ.
-- Không ghi đè file đã có nếu thiếu `--force`; cảnh báo nếu rootfs thiếu `/bin/sh`.
-- `-o/--output` phải có tên `<profile>-rootfs.tar.gz` để `pull` tìm đúng; nếu không, `pack` cảnh báo và
-  gợi ý profile theo tên thư mục.
-
-### 5.15. `export --arch` — chuẩn hoá ảnh sang kiến trúc khác
-
-Box nhỏ chỉ cần build bản native. Lệnh export đọc `base=` + `delta` trong image, tải base đích
-một lần vào store tạm, chép đúng file app, rồi đóng gói native + variant:
-
-```bash
-# trên box aarch64, image weather-arm-1 được build từ python:3.12-alpine
-minicontainer export --arch=x86_64 weather-arm-1 -o weather-multi.tar.gz
-# -> aarch64.tar + x86_64.tar + multiarch.json
-
-# trên laptop x86_64
-minicontainer import weather-multi.tar.gz
-# import: bundle da kien truc - chon bien the x86_64 (may nay x86_64)
-minicontainer run --image=weather-arm-1 python /app/weather.py
-```
-
-- `--base=REF` dùng khi image không có provenance (load/save, hand-loaded). Không có base local
-  và không có `--base` → `export: can not normalize without base; add --base=REF`.
-- Delta chỉ được chứa file app. Gặp ELF native của kiến trúc nguồn trong delta, export dừng:
-  `cannot normalize: <path> chua ELF <arch> (can <arch>)`. Không có qemu, không build lại.
-- Cùng kiến trúc nguồn → export thường, không tạo `multiarch.json`.
 
 ---
 
@@ -648,14 +531,11 @@ trước khi kết luận box hỏng.
 
 ```bash
 # trên box, trong thư mục chứa test.sh
-bash test.sh                      # full matrix (204 case), exit != 0 nếu có FAIL
+bash test.sh                      # full matrix, exit != 0 nếu có FAIL
 
-# test riêng cho --device, bind file và docker facade (không chạy Docker lồng)
+# test riêng cho --device và bind file
 MC=/usr/local/bin/minicontainer ROOTFS=/opt/rootfs IMAGE=alpine-3.19 \
-  IR_ROOTFS=/tmp/ir-rootfs bash test-compat.sh   # 14 case
-
-# không cần root/image: chỉ kiểm phần dịch flag của facade (23 check)
-MC=build/minicontainer bash smoke-docker.sh
+  IR_ROOTFS=/tmp/ir-rootfs bash test-compat.sh
 
 bash soak.sh                      # 100 vòng mặc định
 ITER=1000 bash soak.sh            # dài hơn
@@ -664,10 +544,8 @@ HOUR=24 bash soak.sh              # ~15 h (3000 vòng/giờ) — muốn đúng 2
 
 bash bench.sh                     # độ trễ p50/p95/p99 vs Docker, RAM, CPU
 
-# không cần root, không cần box: 11 check cho sdk init/pack (chạy trên laptop)
-bash smoke-sdk.sh                 # hoặc: bash build/smoke-sdk.sh [đường-dẫn-binary]
-bash smoke-docker.sh              # 23 check dịch flag facade (không cần root/image)
-bash smoke-ui.sh                  # 10 check help/menu/setup (menu test qua pty)
+# không cần root, không cần box (chạy trên laptop)
+bash smoke-ui.sh                  # 28 check help/menu/setup/ship (menu test qua pty)
 ```
 
 `soak.sh` luân phiên 6 kiểu vòng (foreground, `--ram/--cpu`, `--net=isolated`, `--pids/--disk`,

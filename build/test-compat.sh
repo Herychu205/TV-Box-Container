@@ -179,49 +179,6 @@ else
     bad "device gid on created files" "container did not create the file"
 fi
 
-printf "== docker facade ==\n"
-out=$("$MC" docker run --dry-run --rm --name=mc-compat --device=/dev/null \
-    --entrypoint=/bin/sh "$IMAGE" -c 'echo compat' 2>&1)
-rc=$?
-if [ $rc -eq 0 ] && printf "%s\n" "$out" | grep -q -- "--device /dev/null" \
-    && printf "%s\n" "$out" | grep -q -- "--image $IMAGE" \
-    && printf "%s\n" "$out" | grep -q -- "/bin/sh -c echo"; then
-    ok "docker dry-run translates --device/--entrypoint/--name/--rm"
-else
-    bad "docker dry-run" "rc=$rc out=$out"
-fi
-
-out=$("$MC" docker run --dry-run --mount "type=bind,src=$tmpdir,dst=/mnt/mc,readonly" \
-    --cpus=0.5 "$IMAGE" 2>&1)
-rc=$?
-if [ $rc -eq 0 ] && printf "%s\n" "$out" | grep -q -- "--mount bind:$tmpdir:/mnt/mc:ro" \
-    && printf "%s\n" "$out" | grep -q -- "--cpu 50"; then
-    ok "docker --mount bind/readonly and --cpus are translated"
-else
-    bad "docker --mount/--cpus" "rc=$rc out=$out"
-fi
-
-out=$("$MC" docker run --dry-run --privileged "$IMAGE" 2>&1)
-rc=$?
-if [ $rc -ne 0 ] && printf "%s\n" "$out" | grep -q "unsupported option --privileged"; then
-    ok "unsupported Docker flags fail loudly (no silent drop)"
-else
-    bad "unsupported Docker flag" "rc=$rc out=$out"
-fi
-
-if "$MC" images 2>/dev/null | awk -v want="$IMAGE" 'NR > 1 && $1 == want { found = 1 } END { exit !found }'; then
-    out=$("$MC" docker run --rm --device=/dev/null --entrypoint=/bin/sh "$IMAGE" \
-        -c 'test -c /dev/null && echo compat-device-ok' 2>&1)
-    rc=$?
-    if [ $rc -eq 0 ] && [ "$out" = "compat-device-ok" ]; then
-        ok "docker facade runs a real image with --device (not nested Docker)"
-    else
-        bad "docker facade real run" "rc=$rc out=$out"
-    fi
-else
-    note "docker facade real run (image $IMAGE not installed)"
-fi
-
 if [ -n "$IR_ROOTFS" ] && [ -x "$IR_ROOTFS/bin/ird" ] && [ -c /dev/input/event0 ]; then
     out=$("$MC" run --rootfs "$IR_ROOTFS" --device=/dev/input/event0:/dev/input/event0 \
         /bin/ird --probe --device /dev/input/event0 2>&1)

@@ -26,8 +26,8 @@
 #define STACK_SIZE (1024 * 1024)
 #define MC_VERSION "2.3.4"
 
-/* Compile-time target arch/libc — used by `--version`, `check`, `sdk pack` and
- * the rootfs arch guard in run.c. Keep in sync with generate_seccomp.py. */
+/* Compile-time target arch/libc — used by `--version`, `check`,
+ * `ship` and the rootfs arch guard in run.c. */
 #if defined(__aarch64__)
 #define MC_ARCH "aarch64"
 #elif defined(__x86_64__)
@@ -127,7 +127,7 @@ struct cfg {
     int nmounts;
     gid_t device_gid;    /* host gid mapped to container gid 0 for --device */
     int device_gid_set;  /* 1 when a --device mount needs group access */
-    int seccomp_mode;   /* 0=default deny-list, 1=strict allow-list, 2=off */
+    int seccomp_mode;   /* 0=default deny-list, 2=off, 3=profile */
     char **publish;      /* "hostport:containerport", NULL-terminated */
     int npublish;
     /* P3 */
@@ -178,7 +178,6 @@ int pid_running(pid_t pid);
 int elf_arch(const char *path, char *out, size_t n);
 int do_check(int json);
 void install_filter (void);
-void install_filter_strict(void);
 
 int child_fn(void *arg);
 void userns_map(pid_t child, const struct cfg *c);
@@ -203,7 +202,6 @@ int do_pull(int argc, char **argv);
 int do_wizard(int argc, char **argv);
 int do_menu(int argc, char **argv);
 int do_setup(int argc, char **argv);
-int do_sdk(int argc, char **argv);
 
 int do_stats(const char *id, int json);
 int do_ps(int json);
@@ -215,10 +213,7 @@ int do_inspect(const char *id, int json);
 int do_start(const char *id);
 int do_cp(const char *src, const char *dst);
 
-/* P4: A/B rootfs update + rollback + delta, watchdog, metrics, compose-lite. */
-int do_watchdog(int argc, char **argv);
-int do_metrics(int argc, char **argv);
-void journal_event(const char *fmt, ...);
+/* P4: saved run config and pid lookup. */
 int state_save_run_config(const char *dir, const struct cfg *c);
 int state_open_pid(const char *id, pid_t *pid, char *dir, size_t dirn);
 
@@ -232,20 +227,12 @@ int json_tok_skip(const struct jsmntok *t, int i);
 int json_obj_get(const char *js, const struct jsmntok *t, int obj, const char *key);
 int json_arr_nth(const struct jsmntok *t, int arr, int n);
 
-/* P0.6: verify <pkg>.sig (minisign format) against a public key file. */
-int verify_signature(const char *pkg, const char *keypath);
-
-/* P1: OCI image store (load / images / rmi / run --image). */
+/* P1: OCI image store (images / rmi / run --image). */
 const char *img_base(void);
-int img_load(const char *file, const char *tag_override);
 int img_install(const char *stage, const char *tag_override);
-int do_init(int argc, char **argv);
 int do_build(int argc, char **argv);
-int do_export(const char *image, const char *out);
 int export_image_dir(const char *dir, const char *label, const char *out,
                      const char *name_override, int sidecar);
-int do_export_multi(int argc, char **argv);
-int do_import(const char *bundle, const char *key);
 /* ship.c — a whole container (state + rootfs) in one file, for another machine. */
 int do_ship_container(const char *id, const char *out, const char *archs);
 int do_ship_unpack(const char *bundle);
@@ -267,7 +254,6 @@ int img_rootfs(const char *name, char *out, size_t n);
 void img_store_name(const char *ref, char *out, size_t n);
 int do_images(int json);
 int do_rmi(const char *name);
-int img_save(const char *name, const char *out);
 char **img_argv(const char *name, int *argc_out);
 int img_apply_env(const char *name);
 int img_apply_env_file(const char *path);
@@ -285,12 +271,9 @@ int log_logger(int ofd, int efd, const char *dir);
 int do_logs(const char *id, int follow, int tail);
 void log_purge(const char *statedir);
 
-int oci_to_argv(const char *bundle, char **av, int maxav);
 void parse_args(int argc, char **argv, struct cfg *c);
 void print_usage(const char *prog);
 void print_run_help(const char *prog);
-void print_docker_help(const char *prog);
-int do_docker(int argc, char **argv);
 void print_wizard_help(const char *prog);
 void print_menu_help(const char *prog);
 
@@ -304,8 +287,6 @@ int tar_stream(const char *file, int verbose, int (*fn)(const char *, void *), v
 void validate_input(struct cfg *c);
 void kill_pids_in_cgroup(const char *cgdir, int sig);
 
-int do_service_create(int argc, char **argv);
-int do_service_gc(void);
 
 /* R2-1: userspace disk quota watchdog (kernel has no project quota).
  * disk_usage() sums allocated blocks (du semantics) under path.

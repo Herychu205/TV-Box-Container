@@ -76,10 +76,6 @@ minicontainer: unknown command 'sotp'
 | free disk space | `gc` (`--dry-run` to preview, `--all` includes the build cache) |
 | help for one command | `minicontainer help <command>` · everything: `minicontainer --help` |
 
-Familiar with Docker? `minicontainer docker run [docker flags] IMAGE …` translates the common
-`docker run` flags to `run` (add `--dry-run` to only print the translation). It is a translator,
-not Docker: unsupported flags fail loudly, and the default network stays `host`.
-
 ## Common tasks
 
 **A web page on port 8080** (busybox httpd, no recipe needed; write under `/tmp`, because the
@@ -92,17 +88,9 @@ sudo minicontainer run -d --name web --image=busybox-latest --ram=32M --net=brid
 curl http://127.0.0.1:8080/
 ```
 
-**nginx** drops privileges, which the single-uid user namespace forbids (`initgroups: EPERM`).
-Use the shipped recipe — it is the official image plus a two-line config change:
-
-```bash
-sudo minicontainer pull nginx:alpine
-sudo minicontainer build -t recipe-nginx:1 recipes/nginx
-sudo minicontainer run -d --name web --image=recipe-nginx:1 --ram=64M --net=bridge -p 8080:8080 \
-  nginx -g 'daemon off;'
-```
-
-More recipes (Node, Python, Mosquitto, a two-service gateway): [recipes/](recipes/).
+**nginx** and other images that drop privileges fail with `initgroups: EPERM`, because the
+single-uid user namespace forbids it. Build a small image on top with `user root;` and
+`master_process off;` in its config.
 
 **Two services that talk to each other.** There is no compose; start one container per service on
 the bridge. Each container's name is written into the others' `/etc/hosts`:
@@ -127,8 +115,7 @@ sudo minicontainer ship --container app --arch=aarch64,x86_64 -o app.tar.gz   # 
 sudo minicontainer ship --unpack app.tar.gz && sudo minicontainer start app    # on the laptop
 ```
 
-`ship --inspect FILE` shows what is inside. To move an *image* instead of a container use
-`export [--arch=ARCH] IMAGE -o FILE` / `import FILE`.
+`ship --inspect FILE` shows what is inside.
 
 What crosses CPUs and how, without emulation:
 
@@ -153,10 +140,10 @@ Proof with heavy workloads, both directions: [TEST_HEAVY/](TEST_HEAVY/).
 | `no image given (and the default rootfs /opt/rootfs is empty)` | add `--image=NAME` (see `images`, or `pull alpine:3.19`) |
 | `-p/--publish needs --net=bridge` | publishing a port only works on the bridge: add `--net=bridge` |
 | `bind: Permission denied` inside the container for port 80 | ports < 1024 cannot be bound; listen on 8080 and publish `-p 80:8080` |
-| `initgroups … EPERM` (nginx, mosquitto, …) | the image drops privileges; use the [recipes/](recipes/) version |
-| `EACCES` on a `0600 root:root` device (e.g. `/dev/watchdog`) | make it `0660` with a group, or use the host-side `minicontainer watchdog` |
-| a Python server takes ~5 s to start | the image has no `/etc/resolv.conf`; bind a plain address or add one (see [recipes/python](recipes/python/)) |
-| `this rootfs is aarch64, this machine is x86_64` | no emulation by design: `ship --arch=<cpu>` or `export --arch=<cpu>` |
+| `initgroups … EPERM` (nginx, mosquitto, …) | the image drops privileges; run it as root inside (nginx: `user root;` + `master_process off;`) |
+| `EACCES` on a `0600 root:root` device (e.g. `/dev/watchdog`) | make it `0660` with a group the container can use |
+| a Python server takes ~5 s to start | the image has no `/etc/resolv.conf`; bind a plain address or add one |
+| `this rootfs is aarch64, this machine is x86_64` | no emulation by design: pack it for that CPU with `ship --arch=<cpu>` |
 
 More cases and the reason behind each: [COMPAT.md](COMPAT.md) and [GUIDE.md](GUIDE.md) §8.
 
@@ -232,7 +219,7 @@ Cross builds, release builds and the CI toolchain: [GUIDE.md](GUIDE.md) §2 and
 | [docs/FINAL.md](docs/FINAL.md) | architecture: modules, syscall flow of `run`, kernel traps, evidence |
 | [docs/](docs/) | plans, task split, report and slides of the course project |
 | [progress/](progress/) | phase logs and every measured number (history, not current state) |
-| [recipes/](recipes/) · [demo-cross-ship/](demo-cross-ship/) · [catalog/](catalog/) | ready images, cross-CPU demos (`bash demo-cross-ship/demo.sh`), the menu's image list |
+| [TEST_HEAVY/](TEST_HEAVY/) · [mac/](mac/) | heavy apps (ML, Java, Go, Node) shipped across CPUs · running it on a Mac |
 
 ## Security
 

@@ -678,8 +678,7 @@ int namespace_remount_ro(const char *rootfs) {
 }
 
 void namespace_install_seccomp(int seccomp_mode, const char *profile) {
-    if (seccomp_mode == 1) install_filter_strict();
-    else if (seccomp_mode == 0) install_filter();
+    if (seccomp_mode == 0) install_filter();
     else if (seccomp_mode == SECCOMP_MODE_PROFILE) {
         if (!profile || seccomp_install_profile(profile) < 0)
             die("--seccomp profile");

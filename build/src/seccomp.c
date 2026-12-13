@@ -1,6 +1,6 @@
 /* seccomp.c — BPF viet tay (khong libseccomp).
  * default: deny-list 21 syscall nguy hiem (EPERM).
- * strict:  allow-list ~120 syscall (SECCOMP_RET_ERRNO|EPERM cho cai khac).
+ * profile: mot file seccomp OCI (vd default.json cua Docker).
  * Cai SAU setup, TRUOC execvp. */
 #include "common.h"
 #include <sys/syscall.h>
@@ -1091,21 +1091,3 @@ int seccomp_install_profile(const char *path) {
     return rc;
 }
 
-/* Strict allow-list filter — generated at build time by generate_seccomp.py.
- * The macro makes the included file emit the definition; compiled standalone
- * (e.g. CI compiling the whole src directory) it emits nothing, avoiding a
- * duplicate symbol. */
-#define MC_SECCOMP_STRICT_INCLUDED 1
-#if defined(__aarch64__)
-#include "seccomp_strict_aarch64.c"
-#elif defined(__x86_64__)
-#include "seccomp_strict_x86_64.c"
-#elif defined(__arm__)
-#include "seccomp_strict_arm.c"
-#elif defined(__riscv) && defined(__riscv_xlen) && __riscv_xlen == 64
-#include "seccomp_strict_riscv64.c"
-#elif defined(__i386__)
-#include "seccomp_strict_i386.c"
-#else
-#error "minicontainer: unsupported architecture for strict seccomp filter"
-#endif

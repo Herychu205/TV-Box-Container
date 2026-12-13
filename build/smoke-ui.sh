@@ -29,7 +29,7 @@ trap 'rm -rf "$tmp"' EXIT HUP INT TERM
 # 1. help: dong dau phai la Usage (test.sh P0 dua vao day) va co nhom
 out=$("$MC" help 2>&1)
 if [ "$(printf "%s\n" "$out" | head -1 | cut -c1-6)" = "Usage:" ] && has "$out" "Getting started" \
-    && has "$out" "docker run" && has "$out" "Operations"; then
+    && has "$out" "ship --container" && has "$out" "Operations"; then
     ok "help: first line is 'Usage:' and the groups are present"
 else
     bad "help groups" "$(printf "%s\n" "$out" | head -5)"
@@ -51,10 +51,15 @@ else
     bad "help run / wizard --help"
 fi
 
-if "$MC" help menu 2>&1 | grep -qF "Settings" && "$MC" help docker 2>&1 | grep -qF "facade"; then
-    ok "help menu and help docker have their own content"
+if "$MC" help menu 2>&1 | grep -qF "Settings"; then
+    ok "help menu has its own content"
 else
-    bad "help menu / help docker"
+    bad "help menu"
+fi
+if ! "$MC" docker run x >"$tmp/gone" 2>&1 && grep -q "not part of this build" "$tmp/gone"; then
+    ok "a removed command (docker) says so instead of trying to run it"
+else
+    bad "removed command" "$(cat "$tmp/gone")"
 fi
 
 # 4. menu khi khong co TTY: bao ro va chi sang lenh khac
@@ -111,28 +116,6 @@ if command -v script >/dev/null 2>&1; then
         ok "menu (pty): 4x Down -> Settings shows the saved image, q goes back"
     else
         bad "menu pty navigation" "rc=$rc"
-    fi
-    # 9. catalog: a local JSON file, no network -> list, then the detail screen
-    cat >"$tmp/apps.json" <<'JSON'
-{ "version": 1, "apps": [
-  { "name": "Smoke App", "image": "alpine:3.19", "arch": "all", "size": "~3 MB",
-    "desc": "a fake entry used by smoke-ui.sh to check the catalog screen" },
-  { "name": "Smoke Web", "image": "nginx:1.25-alpine", "arch": "all", "size": "~25 MB",
-    "desc": "second entry, so the list has more than one row" }
-] }
-JSON
-    # open Images -> Catalog -> the first app's detail, then walk back out (no pull)
-    ( sleep 1; printf '4'; sleep 0.4; printf '\r'; sleep 0.5; printf '\r'
-      sleep 0.8; printf 'q'; sleep 0.5; printf 'q'; sleep 0.5; printf 'q'; sleep 0.5; printf 'q'
-      sleep 0.5 ) \
-        | timeout 30 script -qec "MC_CATALOG_FILE=$tmp/apps.json $MC menu" /dev/null >"$tmp/tui3" 2>&1
-    rc=$?
-    if [ $rc -eq 0 ] && grep -aq "Catalog  -  ready images" "$tmp/tui3" \
-        && grep -aq "Smoke App" "$tmp/tui3" && grep -aq "alpine:3.19" "$tmp/tui3" \
-        && grep -aq "Smoke Web" "$tmp/tui3"; then
-        ok "menu (pty): catalog lists the local JSON, first entry shows its image"
-    else
-        bad "menu pty catalog" "rc=$rc"
     fi
     # 9b. enter/leave flow: a RUNNING container must offer the interactive shell
     st="$tmp/state/running1"; mkdir -p "$st"
@@ -407,8 +390,8 @@ JSON
       printf 'q'; sleep 0.5; printf 'q'; sleep 0.5; printf 'q'; sleep 0.5 ) \
         | timeout 30 script -qec "$MC menu" /dev/null >"$tmp/tui18" 2>&1
     rc=$?
-    if [ $rc -eq 0 ] && grep -aq "lines 1-16 of 22" "$tmp/tui18" \
-        && grep -aq "lines 7-22 of 22" "$tmp/tui18" && grep -aq "b - up" "$tmp/tui18"; then
+    if [ $rc -eq 0 ] && grep -aq "lines 1-16 of 20" "$tmp/tui18" \
+        && grep -aq "lines 5-20 of 20" "$tmp/tui18" && grep -aq "b - up" "$tmp/tui18"; then
         ok "menu (pty): Help pages show 'lines X-Y of N' and space moves down"
     else
         bad "menu pty help paging" "rc=$rc"
@@ -416,7 +399,6 @@ JSON
 else
     note "menu pty (no 'script' command to create a pty)"
     note "menu pty navigation (no 'script' command)"
-    note "menu pty catalog (no 'script' command)"
 fi
 
 printf "\nTOTAL: %d PASS / %d FAIL / %d SKIP\n" "$pass" "$fail" "$skip"

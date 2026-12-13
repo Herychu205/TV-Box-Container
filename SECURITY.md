@@ -31,11 +31,10 @@ confirmed high-severity issues. No bug bounty is offered.
 - Isolation is namespaces + `chroot` + cgroup v2 + seccomp. It is **not** a VM and not a hardened
   multi-tenant sandbox.
 - Container images and update packages are untrusted input: tar members with absolute paths or
-  `..`, device nodes and fifos are rejected; update packages can be signed (minisign Ed25519) and
-  the signature is checked before extraction.
+  `..`, device nodes and fifos are rejected; every downloaded blob is checked against its sha256.
 - There is no network listener, management socket or background daemon. The only long-lived helper
-  processes are per-container log, watchdog and restart keepers created only when the corresponding
-  flag is used.
+  processes are per-container log, disk/health and restart keepers created only when the
+  corresponding flag is used.
 - Secrets must be passed with environment variables (`BOX`, `SSHPASS_FILE`, `MC_PULL_URL`); the
   repository and test scripts never contain credentials.
 
@@ -43,6 +42,5 @@ confirmed high-severity issues. No bug bounty is offered.
 
 - `--net=bridge` has no outbound NAT or DNS.
 - Ports below 1024 cannot be bound in the container.
-- `--emulate` runs foreign-arch code through qemu with a relaxed seccomp deny-list.
+- There is no emulation: a container runs only on the CPU its binaries were built for.
 - Docker seccomp profiles are translated through a syscall-name subset.
-- The hardware watchdog resets the board if the feeder stops; use `stop` for a clean shutdown.
