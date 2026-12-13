@@ -2661,3 +2661,19 @@ Lỗi thật tìm ra nhờ lượt chạy này (đã sửa):
   download.pytorch.org/whl/cpu, bundle 751 MiB (cụt) → 520 MiB (đủ).
 - `RUN` không thấy `ENV` của FROM (`go: not found`), heap overflow trong `env_set`, env không theo
   `exec`/`ship` → sửa ở 8a29f63.
+
+## 2026-12-12 — bản tối giản (branch `toi-gian`)
+
+Đo trong sandbox x86_64 (không root thật, không box):
+
+| | Trước (237bc36) | Sau (eda987c) |
+|---|---|---|
+| Dòng C trong `build/src` (`wc -l *.c *.h`) | 20 099 | 14 230 |
+| File `.c` | 39 (gồm 5 `seccomp_strict_*`) | 26 |
+| Binary musl x86_64 static, cùng flags CI (musl-gcc của sandbox) | 374 840 B | 321 592 B |
+| `make` (glibc) | 0 warning | 0 warning |
+| `smoke-ui.sh` | 28/0/0 | 28/0/0 (bỏ case catalog, thêm case "lệnh đã bỏ") |
+| `test.sh` | 188 case `t` | 146 case `t` (chưa chạy trên box) |
+
+musl-gcc của sandbox in vài `-Wformat-truncation` trong `menu.c` ở **cả hai** bản (gcc mới hơn
+muslcc của CI); CI chưa chạy lại để xác nhận 0 warning và gate kích thước aarch64.
