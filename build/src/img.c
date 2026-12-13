@@ -121,7 +121,7 @@ static int verify_blob(const char *stage, const char *rel, const char *digest) {
     if (run_capture(av, out, sizeof out) != 0) return -1;
     const char *want = strncmp(digest, "sha256:", 7) == 0 ? digest + 7 : digest;
     if (strlen(want) != 64 || strncmp(out, want, 64) != 0) {
-        fprintf(stderr, "minicontainer: load: digest mismatch for %s\n", rel);
+        fprintf(stderr, "minicontainer: image: digest mismatch for %s\n", rel);
         return -1;
     }
     return 0;
@@ -151,11 +151,11 @@ int img_install(const char *stage, const char *tag_override) {
         /* docker save: [{"Config":"blobs/...","RepoTags":[...],"Layers":[...]}] */
         char *js; jsmntok_t *t; int nt;
         if (json_parse_file(mpath, &js, &t, &nt) < 0) {
-            fprintf(stderr, "minicontainer: load: bad manifest.json\n");
+            fprintf(stderr, "minicontainer: image: bad manifest.json\n");
             goto out;
         }
         int pick = 0, entries = t[0].type == JSMN_ARRAY ? t[0].size : 0;
-        if (entries == 0) { fprintf(stderr, "minicontainer: load: empty manifest.json\n"); free(js); free(t); goto out; }
+        if (entries == 0) { fprintf(stderr, "minicontainer: image: empty manifest.json\n"); free(js); free(t); goto out; }
         if (tag_override) {
             for (int i = 0; i < entries; i++) {
                 int e = json_arr_nth(t, 0, i);
@@ -166,13 +166,13 @@ int img_install(const char *stage, const char *tag_override) {
                     if (g >= 0 && json_tok_eq(js, &t[g], tag_override)) { pick = i; goto picked; }
                 }
             }
-            fprintf(stderr, "minicontainer: load: tag '%s' not in archive\n", tag_override);
+            fprintf(stderr, "minicontainer: image: tag '%s' not in archive\n", tag_override);
             free(js); free(t); goto out;
         }
 picked: {
             int e = json_arr_nth(t, 0, pick);
             int c = json_obj_get(js, t, e, "Config");
-            if (c < 0) { fprintf(stderr, "minicontainer: load: no Config\n"); free(js); free(t); goto out; }
+            if (c < 0) { fprintf(stderr, "minicontainer: image: no Config\n"); free(js); free(t); goto out; }
             json_tok_copy(js, &t[c], cfg_rel, sizeof cfg_rel);
             int tags = json_obj_get(js, t, e, "RepoTags");
             if (tag_override) fmt_path(ref, sizeof ref, "%s", tag_override);
@@ -181,7 +181,7 @@ picked: {
                 if (g >= 0) json_tok_copy(js, &t[g], ref, sizeof ref);
             }
             int ls = json_obj_get(js, t, e, "Layers");
-            if (ls < 0) { fprintf(stderr, "minicontainer: load: no Layers\n"); free(js); free(t); goto out; }
+            if (ls < 0) { fprintf(stderr, "minicontainer: image: no Layers\n"); free(js); free(t); goto out; }
             for (int k = 0; k < t[ls].size && nlayers < 64; k++) {
                 int g = json_arr_nth(t, ls, k);
                 if (g >= 0) json_tok_copy(js, &t[g], layers[nlayers++], sizeof layers[0]);
@@ -191,7 +191,7 @@ picked: {
     } else if (access(ipath, R_OK) == 0) {
         /* OCI layout: index.json -> image index -> manifest -> config/layers */
         char *js; jsmntok_t *t; int nt;
-        if (json_parse_file(ipath, &js, &t, &nt) < 0) { fprintf(stderr, "minicontainer: load: bad index.json\n"); goto out; }
+        if (json_parse_file(ipath, &js, &t, &nt) < 0) { fprintf(stderr, "minicontainer: image: bad index.json\n"); goto out; }
         int ms = json_obj_get(js, t, 0, "manifests");
         int m0 = json_arr_nth(t, ms, 0);
         int dg = json_obj_get(js, t, m0, "digest");
@@ -203,22 +203,22 @@ picked: {
             if (rn >= 0) json_tok_copy(js, &t[rn], ref, sizeof ref);
         }
         free(js); free(t);
-        if (!d1[0] || blob_rel(stage, d1, rel1, sizeof rel1) < 0) { fprintf(stderr, "minicontainer: load: image index missing\n"); goto out; }
+        if (!d1[0] || blob_rel(stage, d1, rel1, sizeof rel1) < 0) { fprintf(stderr, "minicontainer: image: image index missing\n"); goto out; }
 
         char p1[PATH_MAX];
         fmt_path(p1, sizeof p1, "%s/%s", stage, rel1);
-        if (json_parse_file(p1, &js, &t, &nt) < 0) { fprintf(stderr, "minicontainer: load: bad image index\n"); goto out; }
+        if (json_parse_file(p1, &js, &t, &nt) < 0) { fprintf(stderr, "minicontainer: image: bad image index\n"); goto out; }
         int im = json_arr_nth(t, json_obj_get(js, t, 0, "manifests"), 0);
         int md = json_obj_get(js, t, im, "digest");
         char d2[BUF_SIZE_SMALL] = "";
         if (md >= 0) json_tok_copy(js, &t[md], d2, sizeof d2);
         free(js); free(t);
         char rel2[PATH_MAX];
-        if (!d2[0] || blob_rel(stage, d2, rel2, sizeof rel2) < 0) { fprintf(stderr, "minicontainer: load: manifest missing\n"); goto out; }
+        if (!d2[0] || blob_rel(stage, d2, rel2, sizeof rel2) < 0) { fprintf(stderr, "minicontainer: image: manifest missing\n"); goto out; }
 
         char p2[PATH_MAX];
         fmt_path(p2, sizeof p2, "%s/%s", stage, rel2);
-        if (json_parse_file(p2, &js, &t, &nt) < 0) { fprintf(stderr, "minicontainer: load: bad manifest\n"); goto out; }
+        if (json_parse_file(p2, &js, &t, &nt) < 0) { fprintf(stderr, "minicontainer: image: bad manifest\n"); goto out; }
         int cf = json_obj_get(js, t, 0, "config");
         int cd = cf >= 0 ? json_obj_get(js, t, cf, "digest") : -1;
         char dcfg[BUF_SIZE_SMALL] = "";
@@ -236,18 +236,18 @@ picked: {
         }
         free(js); free(t);
         if (!dcfg[0] || blob_rel(stage, dcfg, cfg_rel, sizeof cfg_rel) < 0) {
-            fprintf(stderr, "minicontainer: load: config missing\n");
+            fprintf(stderr, "minicontainer: image: config missing\n");
             goto out;
         }
     } else {
-        fprintf(stderr, "minicontainer: load: %s has neither manifest.json nor index.json\n", stage);
+        fprintf(stderr, "minicontainer: image: %s has neither manifest.json nor index.json\n", stage);
         goto out;
     }
 
     if (!ref[0]) fmt_path(ref, sizeof ref, "loaded-image");
     char name[BUF_SIZE_MEDIUM];
     img_name(ref, name, sizeof name);
-    if (!valid_name(name)) { fprintf(stderr, "minicontainer: load: bad image name '%s'\n", name); goto out; }
+    if (!valid_name(name)) { fprintf(stderr, "minicontainer: image: bad image name '%s'\n", name); goto out; }
 
     /* digest check + disk preflight (P1.6) */
     long long total = 0;
@@ -272,11 +272,11 @@ picked: {
         fmt_path(base, sizeof base, "%s", img_base());
         fmt_path(images, sizeof images, "%s/images", base);
         if (mkdir(base, 0755) < 0 && errno != EEXIST) {
-            fprintf(stderr, "minicontainer: load: cannot create %s: %s\n", base, strerror(errno));
+            fprintf(stderr, "minicontainer: image: cannot create %s: %s\n", base, strerror(errno));
             goto out;
         }
         if (mkdir(images, 0755) < 0 && errno != EEXIST) {
-            fprintf(stderr, "minicontainer: load: cannot create %s: %s\n", images, strerror(errno));
+            fprintf(stderr, "minicontainer: image: cannot create %s: %s\n", images, strerror(errno));
             goto out;
         }
         struct statvfs sv;
@@ -284,7 +284,7 @@ picked: {
             unsigned long long free_b = (unsigned long long)sv.f_bavail * sv.f_frsize;
             unsigned long long need = (unsigned long long)total * 3;
             if (free_b < need) {
-                fprintf(stderr, "minicontainer: load: not enough space (%.1f MB free, need ~%.1f MB)\n",
+                fprintf(stderr, "minicontainer: image: not enough space (%.1f MB free, need ~%.1f MB)\n",
                         free_b / 1048576.0, need / 1048576.0);
                 goto out;
             }
@@ -299,7 +299,7 @@ picked: {
         run_wait(rav);
     }
     if (mkdir(dir, 0755) < 0 || mkdir(rootfs, 0755) < 0) {
-        fprintf(stderr, "minicontainer: load: cannot create %s: %s\n", dir, strerror(errno));
+        fprintf(stderr, "minicontainer: image: cannot create %s: %s\n", dir, strerror(errno));
         goto out;
     }
     for (int i = 0; i < nlayers; i++) {
@@ -307,7 +307,7 @@ picked: {
         fmt_path(full, sizeof full, "%s/%s", stage, layers[i]);
         printf("  layer %d/%d\n", i + 1, nlayers);
         if (layer_apply(full, rootfs) < 0) {
-            fprintf(stderr, "minicontainer: load: layer %d failed\n", i + 1);
+            fprintf(stderr, "minicontainer: image: layer %d failed\n", i + 1);
             char *const rav[] = { "/usr/bin/rm", "-rf", dir, NULL };
             run_wait(rav);
             goto out;
@@ -320,7 +320,7 @@ picked: {
     {
         char *const cav[] = { "/usr/bin/cp", "-f", src, dst, NULL };
         if (run_wait(cav) != 0) {
-            fprintf(stderr, "minicontainer: load: cannot store config.json\n");
+            fprintf(stderr, "minicontainer: image: cannot store config.json\n");
             goto out;
         }
     }
@@ -343,10 +343,10 @@ picked: {
         printf("image: %s -> %s (%s, %d layer%s)\n", ref, name,
                arch[0] ? arch : MC_ARCH, nlayers, nlayers == 1 ? "" : "s");
         if (arch[0] && strcmp(arch, MC_ARCH) != 0)
-            fprintf(stderr, "minicontainer: load: warning: image is %s, this machine is %s\n", arch, MC_ARCH);
+            fprintf(stderr, "minicontainer: image: warning: image is %s, this machine is %s\n", arch, MC_ARCH);
         free(js); free(t);
     } else {
-        fprintf(stderr, "minicontainer: load: cannot parse stored config.json\n");
+        fprintf(stderr, "minicontainer: image: cannot parse stored config.json\n");
     }
     /* Remember the pristine image now: a later portable ship diffs against this
      * file instead of needing the image again. */

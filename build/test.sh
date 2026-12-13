@@ -447,11 +447,11 @@ $MC rmi btest-1 >/dev/null 2>&1
 rm -rf $BC
 $MC rmi busybox-local-1 >/dev/null 2>&1
 rm -rf $II
-echo "=== P1.5: env/workdir/mount + OCI bundle ==="
+echo "=== P1.5: env/workdir/mount ==="
 t "run --env applies environment variables" sh -c "$MC run --rootfs $BR --env MC_T=abc /bin/sh -c 'echo \$MC_T' | grep -qx abc"
 t "run -w doi cwd" sh -c "$MC run --rootfs $BR -w /tmp /bin/sh -c 'pwd' | grep -qx /tmp"
 t "run --mount tmpfs is writable" sh -c "$MC run --rootfs $BR --mount tmpfs::/tmp/mnt:size=2M /bin/sh -c 'echo z >/tmp/mnt/f && cat /tmp/mnt/f' | grep -qx z"
-echo "=== P1.6: --device + file/ro bind + docker facade ==="
+echo "=== P1.6: --device + file/ro bind ==="
 FB=/tmp/mcfb$$
 rm -rf $FB; mkdir -p $FB/d; chmod 755 $FB; chmod 777 $FB/d
 printf 'filebind-ok\n' > $FB/f; chmod 644 $FB/f
