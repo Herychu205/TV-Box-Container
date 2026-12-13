@@ -2631,3 +2631,33 @@ Quyết định của người dùng: chỉ giữ **một** cách và nó vẫn 
 | Emulation | không dùng; `--emulate`/qemu đã bị xoá khỏi binary và tài liệu |
 | `smoke-ui.sh` (laptop) | **28 PASS / 0 FAIL** |
 | `test.sh` (box) | **205 PASS / 0 FAIL / 1 SKIP / 206** (thêm P4.7b: 4 check multi-CPU) |
+
+## 2026-12-12 — TEST_HEAVY: đóng gói phần mềm nặng cho 2 CPU trên Mac (Apple Silicon, không giả lập)
+
+Máy: MacBook Apple Silicon, `mac/minicontainer-mac` → VM Lima 2.3.1 (vz), Ubuntu 26.04 aarch64,
+kernel 7.0.0-44, 2 CPU / 3,8 GB RAM; `check` 11/11 ok. Binary dựng trong VM: glibc static 1 063 968 B
+(không phải bản musl, **không** dùng để kết luận gate CI). Lệnh: `./mac/minicontainer-mac heavy pack`,
+`ARCHS=x86_64,aarch64`. PASS ở bước pack nghĩa là: build + chạy workload tham chiếu trên aarch64,
+`ship` ra bundle và `ship --inspect` báo đủ 2 variant. **Chưa** verify bundle trên máy x86_64.
+
+| Task | Kết quả | Gói native tự tải cho x86_64 | Peak RAM | Ship | Bundle |
+|---|---|---|---|---|---|
+| 01 sklearn | PASS | numpy 2.5.5, scikit-learn 1.10.0, scipy 1.18.1 | 123 MiB | 159,7 s | 226 MiB |
+| 02 pytorch | PASS | MarkupSafe 3.0.3, torch 2.15.0+cpu | 239 MiB | 98,0 s | 520 MiB |
+| 03 tensorflow | PASS | 10 gói (tensorflow 2.22.0, grpcio, h5py, numpy, …) | 400 MiB | 163,8 s | 1 097 MiB |
+| 04 onnxruntime | PASS | 5 gói (onnxruntime 1.32.0, onnx, numpy, …) | 54 MiB | 119,0 s | 194 MiB |
+| 05 node | PASS | – | 13 MiB | 43,5 s | 150 MiB |
+| 06 go 2 CPU | PASS | – | 5 MiB | 47,6 s | 151 MiB |
+| 07 go 1 CPU | PASS (x86_64 bị từ chối đúng: `/app/bin/primes is a aarch64 binary`) | – | 4 MiB | 46,3 s | 148 MiB |
+| 08 java (temurin 21) | PASS | – | 54 MiB | 45,0 s | 419 MiB |
+
+Trước và sau mỗi lượt: `minicontainer processes=0 cgroups=0`.
+
+Lỗi thật tìm ra nhờ lượt chạy này (đã sửa):
+- `run_wait`/`run_capture` giết **mọi** lệnh phụ sau 30 s → `tar -czf` bundle torch/TF bị cắt (bundle
+  cụt 751/535 MiB, `inspect` rỗng) và curl tải layer JDK bị cắt (`HTTP 0`). Sau sửa (commit 3b850a9):
+  02/03/08 PASS.
+- Nhãn `+cpu` bị bỏ → pip lấy torch bản CUDA của PyPI. Sau sửa: `torch==2.15.0+cpu` từ
+  download.pytorch.org/whl/cpu, bundle 751 MiB (cụt) → 520 MiB (đủ).
+- `RUN` không thấy `ENV` của FROM (`go: not found`), heap overflow trong `env_set`, env không theo
+  `exec`/`ship` → sửa ở 8a29f63.
