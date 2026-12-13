@@ -2692,3 +2692,10 @@ CI GitHub trên fork (`workflow_dispatch`, ref `toi-gian` @ 179061e, run 4896494
 4 SKIP: P3.8 foreign rootfs, T4 dmesg wording, T4 memory cgroup on host, Tio throughput. Gcc của image
 muslcc in `-Wformat-truncation` ở `menu.c`/`ship.c`: so trên cùng compiler, bản trước 24 loại, bản
 này 20, không có cảnh báo mới. `test.sh` trên box: chưa chạy.
+
+`local-test.sh` trên Mac (2026-12-13), branch `toi-gian` @ a4fff8e, máy ảo Lima 2.3.1 Ubuntu 26.04
+**aarch64**, kernel 7.0.0-44, binary glibc static 1 063 888 B:
+**PASS=160 FAIL=0 SKIP=3 TONG=163**. SKIP: T4 dmesg wording, Tio throughput, P3.8 foreign rootfs.
+T7 latency 12 ms, T5 CPU cap ~19 %, mount leak 0. Lần chạy trước (9e9c0d5, gọi từ terminal) đứng im
+sau "P4.8 shell: MC_CONTAINER names the container inside"; sau khi `local-test.sh` tự `setsid` thì
+chạy hết. TV Box: chưa chạy.
